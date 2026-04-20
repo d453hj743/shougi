@@ -2,853 +2,840 @@
 <html lang="zh-TW">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>將棋教學模擬器</title>
-  
-  <!-- 引入 Tailwind CSS -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>綜合棋類教學平台 - 大師戰術版</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  
-  <!-- 引入 React 與 ReactDOM (使用生產環境版本) -->
   <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
-  
-  <!-- 引入 Babel (讓瀏覽器能看懂 JSX 語法) -->
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-
   <style>
-    /* 隱藏捲軸但保留捲動功能，讓畫面更乾淨 */
-    ::-webkit-scrollbar { width: 8px; height: 8px; }
-    ::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 4px; }
-    ::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 4px; }
-    ::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+    body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; overflow: hidden; touch-action: manipulation; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f1f1f1; }
+    ::-webkit-scrollbar-thumb { background: #ccc; border-radius: 3px; }
+    .xq-board { background-color: #f3d79f; background-image: linear-gradient(#a3723a 1px, transparent 1px), linear-gradient(90deg, #a3723a 1px, transparent 1px); background-size: calc(100% / 8) calc(100% / 9); background-position: center center; }
+    .board-transition { transition: transform 0.4s ease-in-out; }
+    .piece-transition { transition: transform 0.2s ease-out; }
+    * { -webkit-tap-highlight-color: transparent; }
   </style>
 </head>
 <body>
-  <!-- React 應用程式掛載點 -->
   <div id="root"></div>
 
-  <!-- 主要的 React 程式碼 -->
   <script type="text/babel">
-    const { useState, useEffect } = React;
+    const { useState, useEffect, useRef } = React;
 
-    // === 常數與資料定義 ===
-
-    const PIECES = {
-      K: { name: '王', promotedName: '王', canPromote: false },
-      R: { name: '飛', promotedName: '龍', canPromote: true },
-      B: { name: '角', promotedName: '馬', canPromote: true },
-      G: { name: '金', promotedName: '金', canPromote: false },
-      S: { name: '銀', promotedName: '全', canPromote: true },
-      N: { name: '桂', promotedName: '圭', canPromote: true },
-      L: { name: '香', promotedName: '杏', canPromote: true },
-      P: { name: '步', promotedName: 'と', canPromote: true },
+    // ==========================================
+    // 全域工具：音效、AI 設定與共用 UI 組件
+    // ==========================================
+    const playAudio = (type) => {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator(); const gain = ctx.createGain();
+        osc.connect(gain); gain.connect(ctx.destination);
+        if(type === 'move') { osc.type = 'sine'; osc.frequency.setValueAtTime(350, ctx.currentTime); gain.gain.setValueAtTime(0.4, ctx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.1); } 
+        else { osc.type = 'square'; osc.frequency.setValueAtTime(250, ctx.currentTime); gain.gain.setValueAtTime(0.3, ctx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.15); }
+        osc.start(); osc.stop(ctx.currentTime + 0.2);
+      } catch(e){}
     };
 
-    const EDU_TEXT = {
-      K: '【王將】每次可向周圍8個方向移動一格。',
-      R: '【飛車】可沿直線移動任意格數。升變「龍王」後增加斜向一格。',
-      B: '【角行】可沿斜線移動任意格數。升變「龍馬」後增加直線一格。',
-      G: '【金將】可向前方、斜前、左右及正後方移動一格（無法向斜後方移動）。',
-      S: '【銀將】可向前方及斜向四個方向移動一格。升變後同「金將」。',
-      N: '【桂馬】L型跳躍！跳到前方第二格的左右兩側，可越過棋子。升變後同「金將」。',
-      L: '【香車】只能向正前方直線移動任意格數，不能後退！升變後同「金將」。',
-      P: '【步兵】只能向正前方移動一格。升變後同「金將」。',
-    };
-
-    // 規則頁面使用的棋子介紹資料
-    const PIECE_GUIDE = [
-      { type: 'K', name: '王將 / 玉將', desc: '每次可向周圍8個方向移動一格。是遊戲的核心，被吃掉（將死）即算落敗。', promoteDesc: '無升變' },
-      { type: 'R', name: '飛車', desc: '可沿著「十字直線」前後左右移動任意格數，是非常強大的攻擊棋子。', promoteDesc: '升變為【龍王】：除原本直線外，增加「斜向走一格」的能力。' },
-      { type: 'B', name: '角行', desc: '可沿著「X字斜線」移動任意格數，擅長從遠處發動奇襲。', promoteDesc: '升變為【龍馬】：除原本斜線外，增加「直線走一格」的能力。' },
-      { type: 'G', name: '金將', desc: '可向前方、斜前、左右及正後方共6個方向移動一格。※注意：無法向斜後方退。', promoteDesc: '無升變' },
-      { type: 'S', name: '銀將', desc: '可向正前方及斜向四個角落共5個方向移動一格。※注意：無法向左右及正後方退。', promoteDesc: '升變為【成銀】：走法變得跟「金將」完全一樣。' },
-      { type: 'N', name: '桂馬', desc: '全場唯一能「越過其他棋子」的特殊單位！只能跳到前方第二格的左邊或右邊格子。', promoteDesc: '升變為【成桂】：走法變得跟「金將」完全一樣。' },
-      { type: 'L', name: '香車', desc: '只能向正前方直線移動任意格數，特點是「絕對不能後退」。', promoteDesc: '升變為【成香】：走法變得跟「金將」完全一樣。' },
-      { type: 'P', name: '步兵', desc: '只能向正前方移動一格。是數量最多、用於推進防線的最基礎棋子。', promoteDesc: '升變為【と金 (成步)】：走法變得跟「金將」完全一樣。' },
-    ];
-
-    const INITIAL_BOARD = [
-      [ {type:'L', owner:1}, {type:'N', owner:1}, {type:'S', owner:1}, {type:'G', owner:1}, {type:'K', owner:1}, {type:'G', owner:1}, {type:'S', owner:1}, {type:'N', owner:1}, {type:'L', owner:1} ],
-      [ null, {type:'R', owner:1}, null, null, null, null, null, {type:'B', owner:1}, null ],
-      [ {type:'P', owner:1}, {type:'P', owner:1}, {type:'P', owner:1}, {type:'P', owner:1}, {type:'P', owner:1}, {type:'P', owner:1}, {type:'P', owner:1}, {type:'P', owner:1}, {type:'P', owner:1} ],
-      Array(9).fill(null), Array(9).fill(null), Array(9).fill(null),
-      [ {type:'P', owner:0}, {type:'P', owner:0}, {type:'P', owner:0}, {type:'P', owner:0}, {type:'P', owner:0}, {type:'P', owner:0}, {type:'P', owner:0}, {type:'P', owner:0}, {type:'P', owner:0} ],
-      [ null, {type:'B', owner:0}, null, null, null, null, null, {type:'R', owner:0}, null ],
-      [ {type:'L', owner:0}, {type:'N', owner:0}, {type:'S', owner:0}, {type:'G', owner:0}, {type:'K', owner:0}, {type:'G', owner:0}, {type:'S', owner:0}, {type:'N', owner:0}, {type:'L', owner:0} ]
-    ];
-
-    const createBoard = (pieces) => {
-      const b = Array(9).fill(null).map(() => Array(9).fill(null));
-      pieces.forEach(p => b[p.r][p.c] = p.piece);
-      return b;
-    };
-
-    // --- 教學關卡 ---
-    const TUTORIAL_DATA = [
-      {
-        title: "第一課：基本移動", desc: "點擊棋盤上的「步兵」，點擊藍色圓點將它移動一格。",
-        setup: () => ({ board: createBoard([{ r: 6, c: 4, piece: { type: 'P', owner: 0, promoted: false } }]), hand: { 0: {}, 1: {} } })
-      },
-      {
-        title: "第二課：吃子", desc: "將棋的吃子是直接走到對方棋子上。請用步兵吃掉敵方步兵！",
-        setup: () => ({ board: createBoard([{ r: 5, c: 4, piece: { type: 'P', owner: 0, promoted: false } }, { r: 4, c: 4, piece: { type: 'P', owner: 1, promoted: false } }]), hand: { 0: {}, 1: {} } })
-      },
-      {
-        title: "第三課：打入 (Drop)", desc: "點擊下方持駒區的步兵，並將它「打入」到棋盤上任何一個空位。",
-        setup: () => ({ board: createBoard([]), hand: { 0: { 'P': 1 }, 1: {} } })
-      },
-      {
-        title: "第四課：升變", desc: "進入最上方三排時可以「升變」。將「飛車」往前移動並選擇升變！",
-        setup: () => ({ board: createBoard([{ r: 3, c: 4, piece: { type: 'R', owner: 0, promoted: false } }]), hand: { 0: {}, 1: {} } })
-      },
-      {
-        title: "第五課：頭金將死", desc: "將棋最常見的殺法！將「金將」打入在對方王將的『正前方』來將死對手。",
-        setup: () => ({ board: createBoard([{ r: 0, c: 4, piece: { type: 'K', owner: 1, promoted: false } }, { r: 2, c: 4, piece: { type: 'P', owner: 0, promoted: false } }]), hand: { 0: { 'G': 1 }, 1: {} } })
-      }
-    ];
-
-    // --- 戰術演練 ---
-    const TACTICS_DATA = [
-      {
-        title: "戰術一：兩取り (桂馬分叉)",
-        desc: "打入桂馬，同時攻擊對方的「飛車」與「角行」！做出這一步後，電腦會自動陪你對弈，請試著贏下殘局。",
-        setup: () => ({
-          board: createBoard([
-            { r: 1, c: 2, piece: { type: 'R', owner: 1, promoted: false } }, { r: 1, c: 6, piece: { type: 'B', owner: 1, promoted: false } },
-            { r: 0, c: 4, piece: { type: 'K', owner: 1, promoted: false } }, { r: 8, c: 4, piece: { type: 'K', owner: 0, promoted: false } },
-            { r: 6, c: 4, piece: { type: 'P', owner: 0, promoted: false } }
-          ]),
-          hand: { 0: { 'N': 1 }, 1: {} }
-        }),
-        aiLevel: 3 // 打完後讓AI接管對手
-      },
-      {
-        title: "戰術二：田樂刺 (香車串燒)",
-        desc: "看準對方王將與金將在一條直線上，打入「香車」！一旦前面的棋子逃走，後面的大子就會被吃掉。",
-        setup: () => ({
-          board: createBoard([
-            { r: 1, c: 4, piece: { type: 'G', owner: 1, promoted: false } }, { r: 0, c: 4, piece: { type: 'K', owner: 1, promoted: false } },
-            { r: 8, c: 4, piece: { type: 'K', owner: 0, promoted: false } }, { r: 6, c: 0, piece: { type: 'S', owner: 0, promoted: false } }
-          ]),
-          hand: { 0: { 'L': 1 }, 1: {} }
-        }),
-        aiLevel: 4
-      },
-      {
-        title: "戰術三：十字飛車",
-        desc: "打入飛車，在十字路口同時瞄準兩顆沒有防備的棋子（例如銀將與桂馬）。",
-        setup: () => ({
-          board: createBoard([
-            { r: 2, c: 2, piece: { type: 'S', owner: 1, promoted: false } }, { r: 4, c: 6, piece: { type: 'N', owner: 1, promoted: false } },
-            { r: 0, c: 4, piece: { type: 'K', owner: 1, promoted: false } }, { r: 8, c: 4, piece: { type: 'K', owner: 0, promoted: false } }
-          ]),
-          hand: { 0: { 'R': 1 }, 1: {} }
-        }),
-        aiLevel: 4
-      }
-    ];
-
-    // --- AI 難度設定 ---
     const AI_LEVELS = [
-      { name: "Lv 1 猴子亂步", depth: 1, noise: 5000, beam: 10, bonus: false },
-      { name: "Lv 2 懵懂新手", depth: 1, noise: 800, beam: 10, bonus: false },
-      { name: "Lv 3 見子就吃", depth: 1, noise: 0, beam: 10, bonus: false },
-      { name: "Lv 4 業餘1級", depth: 2, noise: 500, beam: 5, bonus: false },
-      { name: "Lv 5 業餘2級", depth: 2, noise: 200, beam: 8, bonus: false },
-      { name: "Lv 6 業餘3級", depth: 2, noise: 50, beam: 10, bonus: false },
-      { name: "Lv 7 業餘4級", depth: 2, noise: 0, beam: 15, bonus: false },
-      { name: "Lv 8 業餘5級", depth: 2, noise: 0, beam: 15, bonus: true },
-      { name: "Lv 9 地方高手", depth: 3, noise: 0, beam: 5, bonus: true },
-      { name: "Lv 10 將棋大師", depth: 3, noise: 0, beam: 10, bonus: true }
+      { name: "Lv 1", depth: 1, noise: 5000, beam: 10, bonus: false }, { name: "Lv 2", depth: 1, noise: 800, beam: 10, bonus: false }, { name: "Lv 3", depth: 1, noise: 0, beam: 10, bonus: false },
+      { name: "Lv 4", depth: 2, noise: 500, beam: 5, bonus: false }, { name: "Lv 5", depth: 2, noise: 200, beam: 8, bonus: false }, { name: "Lv 6", depth: 2, noise: 50, beam: 10, bonus: false },
+      { name: "Lv 7", depth: 2, noise: 0, beam: 15, bonus: false }, { name: "Lv 8", depth: 2, noise: 0, beam: 15, bonus: true }, { name: "Lv 9", depth: 3, noise: 0, beam: 5, bonus: true }, { name: "Lv 10", depth: 3, noise: 0, beam: 10, bonus: true }
     ];
 
-    // === 核心邏輯函數 ===
+    const ControlPanel = ({ onUndo, onHint, toggleFlip, isFlipped, toggleThreat, showThreat, canUndo }) => (
+      <div className="flex gap-2 my-2 justify-center flex-wrap bg-white p-2 rounded-lg shadow-sm border border-gray-200 w-full max-w-2xl">
+        <button onClick={onUndo} disabled={!canUndo} className="px-3 py-2 text-sm font-bold bg-gray-100 hover:bg-gray-200 disabled:opacity-50 text-gray-700 rounded shadow-sm transition">↩ 悔棋</button>
+        <button onClick={onHint} disabled={!canUndo} className="px-3 py-2 text-sm font-bold bg-yellow-50 hover:bg-yellow-100 disabled:opacity-50 text-yellow-800 border border-yellow-200 rounded shadow-sm transition">💡 提示</button>
+        <button onClick={toggleThreat} className={`px-3 py-2 text-sm font-bold rounded shadow-sm transition border ${showThreat?'bg-red-500 text-white border-red-600':'bg-red-50 text-red-800 border-red-200 hover:bg-red-100'}`}>🔥 危機: {showThreat?'開':'關'}</button>
+        <button onClick={toggleFlip} className={`px-3 py-2 text-sm font-bold rounded shadow-sm transition border ${isFlipped?'bg-indigo-500 text-white border-indigo-600':'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'}`}>🔄 翻轉視角</button>
+      </div>
+    );
 
-    const inPromotionZone = (row, owner) => (owner === 0 && row <= 2) || (owner === 1 && row >= 6);
-    const isMandatoryPromotion = (pieceType, row, owner) => {
-      if (pieceType === 'P' || pieceType === 'L') return (owner === 0 && row === 0) || (owner === 1 && row === 8);
-      if (pieceType === 'N') return (owner === 0 && row <= 1) || (owner === 1 && row >= 7);
-      return false;
+    const GameMenu = ({ title, emoji, colorClass, borderClass, bgClass, tutorials, tactics, onStart, onRules }) => (
+      <div className="w-full h-full overflow-y-auto p-4 pb-20">
+        <div className="max-w-4xl mx-auto">
+          <h2 className={`text-3xl md:text-4xl font-extrabold ${colorClass} mb-6 mt-2 text-center tracking-wide`}>{emoji} {title} 教學區</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6">
+            <div className={`bg-white p-5 rounded-xl shadow-md border-t-8 ${borderClass} md:col-span-2 flex flex-col sm:flex-row justify-between items-center gap-4`}>
+              <div className="text-center sm:text-left"><h2 className="text-xl font-bold mb-1 flex items-center justify-center sm:justify-start gap-2"><span className="text-2xl">📖</span> 規則與棋子圖鑑</h2><p className="text-gray-500 text-sm">初學者請先來這裡！深入了解基本玩法與各種限制規則。</p></div>
+              <button onClick={onRules} className={`px-6 py-3 ${bgClass} text-white font-bold rounded-lg shadow transform hover:scale-105 transition w-full sm:w-auto`}>閱讀說明</button>
+            </div>
+            <div className="bg-white p-5 rounded-xl shadow-md border-t-8 border-green-500">
+              <h2 className="text-xl font-bold mb-3 flex items-center gap-2"><span className="text-2xl">📘</span> 基礎規則教學</h2>
+              <div className="grid grid-cols-1 gap-2">{tutorials.map((t, i) => <button key={i} onClick={() => onStart({mode: 'tutorial', levelIndex: i})} className="w-full text-left p-3 bg-green-50 hover:bg-green-100 border border-green-200 rounded font-medium transition-colors">{t.title}</button>)}</div>
+            </div>
+            <div className="bg-white p-5 rounded-xl shadow-md border-t-8 border-blue-500">
+              <h2 className="text-xl font-bold mb-3 flex items-center gap-2"><span className="text-2xl">⚔️</span> 實戰戰術引導</h2>
+              <div className="grid grid-cols-1 gap-2">{tactics.map((t, i) => <button key={i} onClick={() => onStart({mode: 'tactic', levelIndex: i})} className="w-full text-left p-3 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded font-medium transition-colors">{t.title}</button>)}</div>
+            </div>
+            <div className="bg-white p-5 rounded-xl shadow-md border-t-8 border-red-500 md:col-span-2">
+              <h2 className="text-xl font-bold mb-3 flex items-center gap-2"><span className="text-2xl">🤖</span> 電腦對戰</h2>
+              <div className="grid grid-cols-5 sm:grid-cols-5 gap-2">{AI_LEVELS.map((ai, i) => <button key={i} onClick={() => onStart({mode: 'ai', aiConfig: ai})} className="p-2 sm:p-3 bg-red-50 hover:bg-red-500 hover:text-white border border-red-200 rounded font-bold transition-all text-center text-sm sm:text-base">{ai.name}</button>)}</div>
+            </div>
+            <div className="bg-white p-5 rounded-xl shadow-md border-t-8 border-purple-500 md:col-span-2 flex flex-col sm:flex-row justify-between items-center gap-4">
+              <div className="text-center sm:text-left"><h2 className="text-xl font-bold mb-1 flex items-center justify-center sm:justify-start gap-2"><span className="text-2xl">🤝</span> 雙人自由對弈</h2><p className="text-gray-500 text-sm">與身旁的朋友在同一台設備上切磋棋藝。</p></div>
+              <button onClick={() => onStart({mode: 'pvp'})} className="px-6 py-3 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg shadow transform hover:scale-105 transition w-full sm:w-auto">開始對弈</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+
+    // ==========================================
+    // 象棋 (Xiangqi) 模組
+    // ==========================================
+    const XQ_PIECES = { K: { names: ['帥', '將'], d: '只能在「九宮格」內直線走一格。雙方將帥絕對不能在無阻擋的同一直線上相遇（飛將）。' }, A: { names: ['仕', '士'], d: '只能在「九宮格」內沿斜線走一格。' }, E: { names: ['相', '象'], d: '沿斜線走兩格（田字），不能過楚河漢界。若田字中心有棋子阻擋（塞象眼）則無法移動。' }, H: { names: ['傌', '馬'], d: '先直線一格再斜線一格（日字）。若直線第一格有棋子擋住（蹩馬腿），則無法跳躍。' }, R: { names: ['俥', '車'], d: '沿直線移動任意格數，攻擊力最強。' }, C: { names: ['炮', '砲'], d: '移動同車。但「吃子」時，必須且只能跳過剛好一個棋子（炮架）。' }, P: { names: ['兵', '卒'], d: '過河前只能往前走一格；過河後可往前、左、右走一格。永遠不能後退。' } };
+    const XQ_INIT = [ [{t:'R',o:1}, {t:'H',o:1}, {t:'E',o:1}, {t:'A',o:1}, {t:'K',o:1}, {t:'A',o:1}, {t:'E',o:1}, {t:'H',o:1}, {t:'R',o:1}], Array(9).fill(null), [null, {t:'C',o:1}, null, null, null, null, null, {t:'C',o:1}, null], [{t:'P',o:1}, null, {t:'P',o:1}, null, {t:'P',o:1}, null, {t:'P',o:1}, null, {t:'P',o:1}], Array(9).fill(null), Array(9).fill(null), [{t:'P',o:0}, null, {t:'P',o:0}, null, {t:'P',o:0}, null, {t:'P',o:0}, null, {t:'P',o:0}], [null, {t:'C',o:0}, null, null, null, null, null, {t:'C',o:0}, null], Array(9).fill(null), [{t:'R',o:0}, {t:'H',o:0}, {t:'E',o:0}, {t:'A',o:0}, {t:'K',o:0}, {t:'A',o:0}, {t:'E',o:0}, {t:'H',o:0}, {t:'R',o:0}] ];
+    
+    const getXqMoves = (board, r, c) => {
+      const p = board[r][c]; if(!p) return []; const moves = [];
+      const add = (nr, nc) => { if(nr<0||nr>9||nc<0||nc>8) return false; const t = board[nr][nc]; if(!t) { moves.push({r:nr, c:nc}); return true; } if(t.o !== p.o) moves.push({r:nr, c:nc, cap:true}); return false; };
+      const inPalace = (nr, nc, o) => nc>=3 && nc<=5 && (o===0 ? nr>=7 && nr<=9 : nr>=0 && nr<=2); const isCrossed = (nr, o) => o===0 ? nr<=4 : nr>=5;
+      switch(p.t) {
+        case 'P': const dir = p.o===0?-1:1; add(r+dir, c); if(isCrossed(r, p.o)) { add(r, c-1); add(r, c+1); } break;
+        case 'K': [[1,0],[-1,0],[0,1],[0,-1]].forEach(([dr,dc])=>{ if(inPalace(r+dr, c+dc, p.o)) add(r+dr, c+dc); }); break;
+        case 'A': [[1,1],[1,-1],[-1,1],[-1,-1]].forEach(([dr,dc])=>{ if(inPalace(r+dr, c+dc, p.o)) add(r+dr, c+dc); }); break;
+        case 'E': [[2,2],[2,-2],[-2,2],[-2,-2]].forEach(([dr,dc])=>{ const nr=r+dr, nc=c+dc; if(nr>=0&&nr<=9&&nc>=0&&nc<=8&&!isCrossed(nr, p.o)) if(!board[r+dr/2][c+dc/2]) add(nr, nc); }); break;
+        case 'H': [[1,0],[-1,0],[0,1],[0,-1]].forEach(([dr,dc])=>{ if(r+dr>=0&&r+dr<=9&&c+dc>=0&&c+dc<=8&&!board[r+dr][c+dc]) { if(dr!==0) { add(r+dr*2, c+1); add(r+dr*2, c-1); } else { add(r+1, c+dc*2); add(r-1, c+dc*2); } } }); break;
+        case 'R': [[-1,0],[1,0],[0,-1],[0,1]].forEach(([dr,dc])=>{ let nr=r+dr, nc=c+dc; while(add(nr, nc)){ nr+=dr; nc+=dc; } }); break;
+        case 'C': [[-1,0],[1,0],[0,-1],[0,1]].forEach(([dr,dc])=>{ let nr=r+dr, nc=c+dc, j=false; while(nr>=0&&nr<=9&&nc>=0&&nc<=8) { if(!board[nr][nc]) { if(!j) moves.push({r:nr, c:nc}); } else { if(!j) j=true; else { if(board[nr][nc].o !== p.o) moves.push({r:nr, c:nc, cap:true}); break; } } nr+=dr; nc+=dc; } }); break;
+      } return moves;
     };
-
-    const getValidMoves = (board, row, col) => {
-      const piece = board[row][col];
-      if (!piece) return [];
-      const dir = piece.owner === 0 ? -1 : 1;
-      const moves = [];
-
-      const addMove = (r, c) => {
-        if (r < 0 || r > 8 || c < 0 || c > 8) return false;
-        const target = board[r][c];
-        if (!target) { moves.push({ row: r, col: c }); return true; }
-        if (target.owner !== piece.owner) { moves.push({ row: r, col: c, capture: target }); }
-        return false;
-      };
-
-      const addSliding = (drs, dcs) => {
-        for (let i = 0; i < drs.length; i++) {
-          let r = row + drs[i], c = col + dcs[i];
-          while (addMove(r, c)) { r += drs[i]; c += dcs[i]; }
-        }
-      };
-
-      let mt = piece.type;
-      if (piece.promoted && !['K', 'G'].includes(mt)) mt = ['R', 'B'].includes(mt) ? mt + '+' : 'G';
-
-      switch (mt) {
-        case 'P': addMove(row + dir, col); break;
-        case 'L': addSliding([dir], [0]); break;
-        case 'N': addMove(row + dir * 2, col - 1); addMove(row + dir * 2, col + 1); break;
-        case 'S': addMove(row + dir, col); addMove(row + dir, col - 1); addMove(row + dir, col + 1); addMove(row - dir, col - 1); addMove(row - dir, col + 1); break;
-        case 'G': addMove(row + dir, col - 1); addMove(row + dir, col); addMove(row + dir, col + 1); addMove(row, col - 1); addMove(row, col + 1); addMove(row - dir, col); break;
-        case 'K': for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (dr !== 0 || dc !== 0) addMove(row + dr, col + dc); break;
-        case 'R': addSliding([-1, 1, 0, 0], [0, 0, -1, 1]); break;
-        case 'B': addSliding([-1, -1, 1, 1], [-1, 1, -1, 1]); break;
-        case 'R+': addSliding([-1, 1, 0, 0], [0, 0, -1, 1]); addMove(row - 1, col - 1); addMove(row - 1, col + 1); addMove(row + 1, col - 1); addMove(row + 1, col + 1); break;
-        case 'B+': addSliding([-1, -1, 1, 1], [-1, 1, -1, 1]); addMove(row - 1, col); addMove(row + 1, col); addMove(row, col - 1); addMove(row, col + 1); break;
-        default: break;
-      }
-      return moves;
-    };
-
-    const getValidDrops = (board, pieceType, owner) => {
-      const moves = [];
-      for (let r = 0; r < 9; r++) {
-        for (let c = 0; c < 9; c++) {
-          if (!board[r][c]) {
-            let isValid = true;
-            if (pieceType === 'P') {
-              for (let i = 0; i < 9; i++) if (board[i][c] && board[i][c].type === 'P' && !board[i][c].promoted && board[i][c].owner === owner) { isValid = false; break; }
-              if (owner === 0 && r === 0) isValid = false;
-              if (owner === 1 && r === 8) isValid = false;
-            }
-            if (pieceType === 'L' && ((owner === 0 && r === 0) || (owner === 1 && r === 8))) isValid = false;
-            if (pieceType === 'N' && ((owner === 0 && r <= 1) || (owner === 1 && r >= 7))) isValid = false;
-            if (isValid) moves.push({ row: r, col: c });
-          }
-        }
-      }
-      return moves;
-    };
-
-    // === AI 引擎 ===
-
-    const PIECE_VALS = { K: 100000, R: 1000, B: 800, G: 600, S: 500, N: 400, L: 300, P: 100 };
-    const PROM_VALS = { 'R+': 1300, 'B+': 1100, 'S+': 600, 'N+': 600, 'L+': 600, 'P+': 600 };
-
-    const evaluateBoard = (board, hand, bonusMode) => {
-      let score = 0;
-      for (let r = 0; r < 9; r++) {
-        for (let c = 0; c < 9; c++) {
-          const p = board[r][c];
-          if (p) {
-            let val = p.promoted ? (PROM_VALS[p.type+'+'] || 600) : PIECE_VALS[p.type];
-            if (bonusMode && p.type !== 'K') {
-              const advance = p.owner === 0 ? (8 - r) : r;
-              val += advance * 5;
-              if (c >= 3 && c <= 5) val += 10;
-            }
-            score += p.owner === 0 ? val : -val;
-          }
-        }
-      }
-      for (let p in hand[0]) score += (PIECE_VALS[p] + 10) * hand[0][p];
-      for (let p in hand[1]) score -= (PIECE_VALS[p] + 10) * hand[1][p];
-      return score;
-    };
-
-    const generateAllMoves = (board, hand, owner) => {
-      const moves = [];
-      for(let r=0; r<9; r++) {
-        for(let c=0; c<9; c++) {
-          if (board[r][c] && board[r][c].owner === owner) {
-            const vMoves = getValidMoves(board, r, c);
-            vMoves.forEach(m => {
-              const canPromote = PIECES[board[r][c].type].canPromote && !board[r][c].promoted && (inPromotionZone(m.row, owner) || inPromotionZone(r, owner));
-              const mandatory = isMandatoryPromotion(board[r][c].type, m.row, owner);
-              moves.push({ type: 'move', fromR: r, fromC: c, toR: m.row, toC: m.col, promote: canPromote || mandatory, capture: m.capture, owner });
-            });
-          }
-        }
-      }
-      for (let pt in hand[owner]) {
-        if (hand[owner][pt] > 0) {
-          getValidDrops(board, pt, owner).forEach(d => {
-            moves.push({ type: 'drop', piece: pt, toR: d.row, toC: d.col, owner });
-          });
-        }
-      }
-      return moves;
-    };
-
-    const applyMoveVirtual = (board, hand, move) => {
-      const nb = board.map(r => [...r]);
-      const nh = { 0: {...hand[0]}, 1: {...hand[1]} };
-      if (move.type === 'drop') {
-        nb[move.toR][move.toC] = { type: move.piece, owner: move.owner, promoted: false };
-        nh[move.owner][move.piece]--;
-      } else {
-        const p = nb[move.fromR][move.fromC];
-        nb[move.fromR][move.fromC] = null;
-        if (move.capture) {
-          nh[move.owner][move.capture.type] = (nh[move.owner][move.capture.type] || 0) + 1;
-        }
-        nb[move.toR][move.toC] = { ...p, promoted: move.promote ? true : p.promoted };
-      }
-      return { nb, nh };
-    };
-
-    const calculateAIMove = (board, hand, config) => {
+    const isFlyingGeneral = (b) => { let wkC=-1, bkC=-1; for(let r=0; r<10; r++) for(let c=0; c<9; c++) if(b[r][c]?.t==='K') { if(b[r][c].o===0) wkC=c; else bkC=c; } if(wkC!==bkC || wkC===-1) return false; let pb=0; for(let r=1; r<9; r++) if(b[r][wkC] && b[r][wkC].t!=='K') pb++; return pb === 0; };
+    const generateAllXqMoves = (board, owner) => { const moves = []; for(let r=0; r<10; r++) for(let c=0; c<9; c++) { if(board[r][c] && board[r][c].o === owner) { getXqMoves(board, r, c).forEach(m => { const nb = board.map(row=>[...row]); nb[m.r][m.c] = nb[r][c]; nb[r][c] = null; if(!isFlyingGeneral(nb)) moves.push({ fromR: r, fromC: c, toR: m.r, toC: m.c, capture: m.cap }); }); } } return moves; };
+    const evaluateXqBoard = (b, bonus) => { let s = 0; const V = { K: 100000, R: 1000, C: 500, H: 450, E: 200, A: 200, P: 100 }; for(let r=0; r<10; r++) for(let c=0; c<9; c++) { const p = b[r][c]; if(p) { let v = V[p.t]; if(bonus && p.t!=='K') { v += (p.o===0 ? 9-r : r) * 3; if(c>=3 && c<=5) v += 10; if(p.t==='P' && (p.o===0?r<=4:r>=5)) v += 50; } s += p.o===0 ? v : -v; } } return s; };
+    const calculateXqAIMove = (board, config, aiTurn = 1) => {
       const { depth, noise, beam, bonus } = config;
-
-      const search = (b, h, d, alpha, beta, isPlayerTurn) => {
-        if (d === 0) return evaluateBoard(b, h, bonus) + (Math.random() - 0.5) * noise;
-        
-        let moves = generateAllMoves(b, h, isPlayerTurn ? 0 : 1);
-        if (moves.length === 0) return isPlayerTurn ? -999999 : 999999; 
-
-        if (d > 1) {
-          moves = moves.map(m => {
-            const {nb, nh} = applyMoveVirtual(b, h, m);
-            return { move: m, score: evaluateBoard(nb, nh, bonus), nb, nh };
-          });
-          moves.sort((a, b) => isPlayerTurn ? b.score - a.score : a.score - b.score);
-          moves = moves.slice(0, beam).map(obj => obj.move);
-        }
-
-        if (isPlayerTurn) {
-          let maxEval = -Infinity;
-          for (let m of moves) {
-            const {nb, nh} = applyMoveVirtual(b, h, m);
-            let ev = search(nb, nh, d - 1, alpha, beta, false);
-            maxEval = Math.max(maxEval, ev);
-            alpha = Math.max(alpha, ev);
-            if (beta <= alpha) break;
-          }
-          return maxEval;
-        } else {
-          let minEval = Infinity;
-          for (let m of moves) {
-            const {nb, nh} = applyMoveVirtual(b, h, m);
-            let ev = search(nb, nh, d - 1, alpha, beta, true);
-            minEval = Math.min(minEval, ev);
-            beta = Math.min(beta, ev);
-            if (beta <= alpha) break;
-          }
-          return minEval;
-        }
+      const search = (b, d, alpha, beta, isMax) => {
+        if(d===0) return evaluateXqBoard(b, bonus) + (Math.random()-0.5)*noise; let moves = generateAllXqMoves(b, isMax?0:1); if(moves.length===0) return isMax ? -999999 : 999999;
+        if(d>1) { moves = moves.map(m => { const nb = b.map(row=>[...row]); nb[m.toR][m.toC]=nb[m.fromR][m.fromC]; nb[m.fromR][m.fromC]=null; return { move:m, score:evaluateXqBoard(nb, bonus), nb }; }).sort((a,b) => isMax ? b.score-a.score : a.score-b.score).slice(0, beam).map(obj=>obj.move); }
+        if(isMax) { let mx = -Infinity; for(let m of moves) { const nb = b.map(row=>[...row]); nb[m.toR][m.toC]=nb[m.fromR][m.fromC]; nb[m.fromR][m.fromC]=null; mx = Math.max(mx, search(nb, d-1, alpha, beta, false)); alpha = Math.max(alpha, mx); if(beta <= alpha) break; } return mx; } 
+        else { let mn = Infinity; for(let m of moves) { const nb = b.map(row=>[...row]); nb[m.toR][m.toC]=nb[m.fromR][m.fromC]; nb[m.fromR][m.fromC]=null; mn = Math.min(mn, search(nb, d-1, alpha, beta, true)); beta = Math.min(beta, mn); if(beta <= alpha) break; } return mn; }
       };
-
-      let bestMoves = [];
-      let minEval = Infinity;
-      let moves = generateAllMoves(board, hand, 1);
-      if (moves.length === 0) return null;
-
-      for (let m of moves) {
-        const {nb, nh} = applyMoveVirtual(board, hand, m);
-        let ev = depth > 1 ? search(nb, nh, depth - 1, -Infinity, Infinity, true) : (evaluateBoard(nb, nh, bonus) + (Math.random() - 0.5) * noise);
-        
-        if (ev < minEval) {
-          minEval = ev;
-          bestMoves = [m];
-        } else if (ev === minEval) {
-          bestMoves.push(m);
-        }
-      }
-
-      return bestMoves[Math.floor(Math.random() * bestMoves.length)];
+      let best = [], targetScore = aiTurn === 0 ? -Infinity : Infinity; let moves = generateAllXqMoves(board, aiTurn); if(moves.length===0) return null;
+      for(let m of moves) { 
+        const nb = board.map(row=>[...row]); nb[m.toR][m.toC]=nb[m.fromR][m.fromC]; nb[m.fromR][m.fromC]=null; 
+        let ev = depth>1 ? search(nb, depth-1, -Infinity, Infinity, aiTurn===1) : (evaluateXqBoard(nb, bonus) + (Math.random()-0.5)*noise); 
+        if(aiTurn === 0) { if(ev > targetScore) { targetScore = ev; best = [m]; } else if(ev === targetScore) best.push(m); }
+        else { if(ev < targetScore) { targetScore = ev; best = [m]; } else if(ev === targetScore) best.push(m); }
+      } return best[Math.floor(Math.random()*best.length)];
     };
 
+    const XQ_TUTORIALS = [ { title: "第一課：俥 (直衝猛撞)", board: () => { const b=Array(10).fill(null).map(()=>Array(9).fill(null)); b[8][4]={t:'R',o:0}; b[2][4]={t:'H',o:1}; return b; } }, { title: "第二課：炮 (隔山打牛)", board: () => { const b=Array(10).fill(null).map(()=>Array(9).fill(null)); b[8][4]={t:'C',o:0}; b[5][4]={t:'P',o:1}; b[1][4]={t:'K',o:1}; return b; } }, { title: "第三課：傌 (蹩馬腿)", board: () => { const b=Array(10).fill(null).map(()=>Array(9).fill(null)); b[7][4]={t:'H',o:0}; b[6][4]={t:'P',o:0}; b[5][5]={t:'P',o:1}; return b; } } ];
+    const XQ_TACTICS = [
+      { title: "戰術一：雙俥錯", board: () => { const b=Array(10).fill(null).map(()=>Array(9).fill(null)); b[0][4]={t:'K',o:1}; b[2][3]={t:'R',o:0}; b[3][5]={t:'R',o:0}; b[9][4]={t:'K',o:0}; return b; }, aiLevel: 3, seq: [{o:0, fR:2, fC:3, tR:0, tC:3, p:"💡 請用左側的俥直進到底線將軍！", s:"將軍！黑將被迫移動。"}, {o:1, fR:0, fC:4, tR:1, tC:4, m:"黑將往下走一步避開。"}, {o:0, fR:3, fC:5, tR:1, tC:5, p:"💡 用右側的俥平移將軍！", s:"絕殺！這就是經典的雙俥錯。"}] },
+      { title: "戰術二：馬後炮", board: () => { const b=Array(10).fill(null).map(()=>Array(9).fill(null)); b[0][4]={t:'K',o:1}; b[1][3]={t:'A',o:1}; b[2][4]={t:'H',o:0}; b[4][4]={t:'C',o:0}; b[9][4]={t:'K',o:0}; return b; }, aiLevel: 4, seq: [{o:0, fR:4, fC:4, tR:0, tC:4, p:"💡 請將炮移動到敵將正前方將軍！", s:"絕殺！敵將被您的傌卡住去路，且無法吃炮。"}] },
+      { title: "戰術三：重砲將", board: () => { const b=Array(10).fill(null).map(()=>Array(9).fill(null)); b[0][4]={t:'K',o:1}; b[0][5]={t:'A',o:1}; b[2][4]={t:'C',o:0}; b[4][4]={t:'C',o:0}; b[9][4]={t:'K',o:0}; return b; }, aiLevel: 3, seq: [{o:0, fR:2, fC:4, tR:0, tC:4, p:"💡 請將前方的炮直進到底線將軍！", s:"絕殺！敵方無法同時阻擋兩門砲的火力。"}] },
+      { title: "戰術四：鐵門栓", board: () => { const b=Array(10).fill(null).map(()=>Array(9).fill(null)); b[0][3]={t:'K',o:1}; b[0][4]={t:'A',o:1}; b[1][5]={t:'A',o:1}; b[7][4]={t:'C',o:0}; b[2][3]={t:'R',o:0}; return b; }, aiLevel: 3, seq: [{o:0, fR:2, fC:3, tR:0, tC:3, p:"💡 請用俥直進底線將軍！", s:"絕殺！中路被炮鎖死，敵將無法往中間逃脫。"}] },
+      { title: "戰術五：大膽穿心", board: () => { const b=Array(10).fill(null).map(()=>Array(9).fill(null)); b[0][4]={t:'K',o:1}; b[0][3]={t:'A',o:1}; b[1][4]={t:'A',o:1}; b[3][4]={t:'R',o:0}; b[7][4]={t:'C',o:0}; return b; }, aiLevel: 5, seq: [{o:0, fR:3, fC:4, tR:1, tC:4, p:"💡 請犧牲俥，大膽吃掉中央的『士』！", s:"好棋！破壞防線後，請繼續贏下殘局。"}] }
+    ];
 
-    // === 主元件 ===
-    function App() {
-      const [appState, setAppState] = useState('menu');
-      const [playConfig, setPlayConfig] = useState(null);
+    const XiangqiBoardSVG = () => {
+      const drawCross = (r, c) => { const cx=50+c*100, cy=50+r*100, o=6, l=12; return ( <g stroke="#a3723a" strokeWidth="3" fill="none" key={`cr-${r}-${c}`}> {c!==0 && <><polyline points={`${cx-o-l},${cy-o} ${cx-o},${cy-o} ${cx-o},${cy-o-l}`} /><polyline points={`${cx-o-l},${cy+o} ${cx-o},${cy+o} ${cx-o},${cy+o+l}`} /></>} {c!==8 && <><polyline points={`${cx+o+l},${cy-o} ${cx+o},${cy-o} ${cx+o},${cy-o-l}`} /><polyline points={`${cx+o+l},${cy+o} ${cx+o},${cy+o} ${cx+o},${cy+o+l}`} /></>} </g> ); };
+      return (
+        <svg viewBox="0 0 900 1000" className="absolute inset-0 w-full h-full pointer-events-none z-0 rounded-sm" style={{ backgroundColor: '#f3d79f' }}>
+          <rect x="35" y="35" width="830" height="930" fill="none" stroke="#a3723a" strokeWidth="8" />
+          <g stroke="#a3723a" strokeWidth="4" strokeLinecap="square">
+            {[...Array(10)].map((_,i)=><line key={`h${i}`} x1="50" y1={50+i*100} x2="850" y2={50+i*100} />)}
+            {[...Array(9)].map((_,i)=>{ const x=50+i*100; if(i===0||i===8) return <line key={`v${i}`} x1={x} y1="50" x2={x} y2="950" />; return <React.Fragment key={`v${i}`}><line x1={x} y1="50" x2={x} y2="450" /><line x1={x} y1="550" x2={x} y2="950" /></React.Fragment>; })}
+            <line x1="350" y1="50" x2="550" y2="250" /><line x1="550" y1="50" x2="350" y2="250" /><line x1="350" y1="750" x2="550" y2="950" /><line x1="550" y1="750" x2="350" y2="950" />
+          </g>
+          {[[2,1],[2,7],[7,1],[7,7],[3,0],[3,2],[3,4],[3,6],[3,8],[6,0],[6,2],[6,4],[6,6],[6,8]].map(([r,c])=>drawCross(r,c))}
+          <text x="250" y="525" fontSize="60" textAnchor="middle" fill="#a3723a" fontWeight="bold" style={{fontFamily: 'serif'}}>楚河</text><text x="650" y="525" fontSize="60" textAnchor="middle" fill="#a3723a" fontWeight="bold" style={{fontFamily: 'serif'}}>漢界</text>
+        </svg>
+      );
+    };
 
-      const [board, setBoard] = useState([]);
-      const [turn, setTurn] = useState(0); 
-      const [hand, setHand] = useState({ 0: {}, 1: {} }); 
-      const [selected, setSelected] = useState(null); 
-      const [validMoves, setValidMoves] = useState([]);
-      const [promotionPrompt, setPromotionPrompt] = useState(null); 
-      const [gameOver, setGameOver] = useState(false);
-      const [winner, setWinner] = useState(null);
-      const [tutorialInfo, setTutorialInfo] = useState(''); 
-      const [isAIThinking, setIsAIThinking] = useState(false);
-
-      const startGame = (config) => {
-        let b, h;
-        if (config.mode === 'tutorial') {
-          const setup = TUTORIAL_DATA[config.levelIndex].setup();
-          b = setup.board; h = setup.hand;
-        } else if (config.mode === 'tactic') {
-          const setup = TACTICS_DATA[config.levelIndex].setup();
-          b = setup.board; h = setup.hand;
-          config.aiConfig = AI_LEVELS[TACTICS_DATA[config.levelIndex].aiLevel]; 
-        } else {
-          b = JSON.parse(JSON.stringify(INITIAL_BOARD));
-          h = { 0: {}, 1: {} };
-        }
-        setBoard(b); setHand(h); setTurn(0);
-        setSelected(null); setValidMoves([]); setPromotionPrompt(null);
-        setTutorialInfo(''); setGameOver(false); setWinner(null);
-        setPlayConfig(config);
-        setAppState('play');
-      };
-
-      const backToMenu = () => setAppState('menu');
-
-      useEffect(() => {
-        if (appState === 'play' && playConfig?.aiConfig && turn === 1 && !gameOver && !promotionPrompt) {
-          setIsAIThinking(true);
-          setTutorialInfo('電腦思考中...');
-          
-          setTimeout(() => {
-            const move = calculateAIMove(board, hand, playConfig.aiConfig);
-            if (move) {
-              executeAIMove(move);
-            } else {
-              setWinner(0); setGameOver(true); setTutorialInfo('電腦無步可走，您贏了！');
-            }
-            setIsAIThinking(false);
-          }, 150);
-        }
-      }, [turn, appState, gameOver, promotionPrompt]);
-
-      const executeAIMove = (move) => {
-        if (move.type === 'drop') {
-          const nb = JSON.parse(JSON.stringify(board));
-          nb[move.toR][move.toC] = { type: move.piece, owner: 1, promoted: false };
-          const nh = {...hand, 1: {...hand[1]}};
-          nh[1][move.piece]--;
-          setBoard(nb); setHand(nh); setTurn(0);
-          setTutorialInfo(`電腦打入了 ${PIECES[move.piece].name}`);
-        } else {
-          const nb = JSON.parse(JSON.stringify(board));
-          const p = nb[move.fromR][move.fromC];
-          const target = nb[move.toR][move.toC];
-          const nh = {...hand};
-
-          if (target && target.type === 'K') { setWinner(1); setGameOver(true); }
-          if (target) {
-            nh[1] = {...nh[1]};
-            nh[1][target.type] = (nh[1][target.type] || 0) + 1;
-          }
-          p.promoted = move.promote ? true : p.promoted;
-          nb[move.toR][move.toC] = p;
-          nb[move.fromR][move.fromC] = null;
-          setBoard(nb); setHand(nh); setTurn(0);
-          setTutorialInfo(`電腦移動了 ${p.promoted ? PIECES[p.type].promotedName : PIECES[p.type].name}`);
-        }
-      };
-
-      const handleSquareClick = (row, col) => {
-        if (gameOver || promotionPrompt || isAIThinking || (playConfig.aiConfig && turn === 1)) return;
-        const targetPiece = board[row][col];
-
-        if (selected) {
-          const isMoveValid = validMoves.some(m => m.row === row && m.col === col);
-          if (isMoveValid) {
-            if (selected.type === 'hand') {
-              executePlayerDrop(selected.pieceType, row, col);
-            } else {
-              processPlayerMove(selected.row, selected.col, row, col);
-            }
-            return;
-          }
-        }
-
-        if (targetPiece && targetPiece.owner === turn) {
-          setSelected({ type: 'board', row, col });
-          setValidMoves(getValidMoves(board, row, col));
-          setTutorialInfo(EDU_TEXT[targetPiece.promoted ? `${targetPiece.type}+` : targetPiece.type] || '');
-        } else {
-          setSelected(null); setValidMoves([]); setTutorialInfo('');
-        }
-      };
-
-      const handleHandClick = (pieceType, owner) => {
-        if (gameOver || promotionPrompt || owner !== turn || isAIThinking || (playConfig.aiConfig && turn === 1)) return;
-        if (!hand[owner][pieceType] || hand[owner][pieceType] === 0) return;
-        setSelected({ type: 'hand', pieceType, owner });
-        setValidMoves(getValidDrops(board, pieceType, owner));
-        setTutorialInfo(`【打入】選擇空位放置持駒。${EDU_TEXT[pieceType]}`);
-      };
-
-      const executePlayerDrop = (pieceType, toRow, toCol) => {
-        const nb = JSON.parse(JSON.stringify(board));
-        nb[toRow][toCol] = { type: pieceType, owner: turn, promoted: false };
-        const nh = { ...hand };
-        nh[turn][pieceType] -= 1;
-        setBoard(nb); setHand(nh); setSelected(null); setValidMoves([]);
-        checkAdvanceTutorial(turn === 0 ? 1 : 0);
-      };
-
-      const processPlayerMove = (fromRow, fromCol, toRow, toCol) => {
-        const nb = JSON.parse(JSON.stringify(board));
-        const piece = nb[fromRow][fromCol];
-        const target = nb[toRow][toCol];
-
-        if (target && target.type === 'K') { setWinner(turn); setGameOver(true); }
-        if (target) {
-          const nh = { ...hand };
-          nh[turn][target.type] = (nh[turn][target.type] || 0) + 1;
-          setHand(nh);
-        }
-
-        const eZone = inPromotionZone(toRow, turn);
-        const lZone = inPromotionZone(fromRow, turn);
-        const canP = PIECES[piece.type].canPromote && !piece.promoted && (eZone || lZone);
-        const mand = isMandatoryPromotion(piece.type, toRow, turn);
-
-        if (mand) {
-          piece.promoted = true; finalizePlayerMove(nb, piece, fromRow, fromCol, toRow, toCol);
-        } else if (canP) {
-          setPromotionPrompt({ nb, piece, fromRow, fromCol, toRow, toCol });
-        } else {
-          finalizePlayerMove(nb, piece, fromRow, fromCol, toRow, toCol);
-        }
-      };
-
-      const finalizePlayerMove = (nb, piece, fromRow, fromCol, toRow, toCol) => {
-        nb[toRow][toCol] = piece;
-        nb[fromRow][fromCol] = null;
-        setBoard(nb); setSelected(null); setValidMoves([]); setPromotionPrompt(null);
-        checkAdvanceTutorial(turn === 0 ? 1 : 0);
-      };
-
-      const handlePromotionChoice = (doPromote) => {
-        const { nb, piece, fromRow, fromCol, toRow, toCol } = promotionPrompt;
-        if (doPromote) piece.promoted = true;
-        finalizePlayerMove(nb, piece, fromRow, fromCol, toRow, toCol);
-      };
-
-      const checkAdvanceTutorial = (nextTurn) => {
-        if (playConfig.mode === 'tutorial') {
-          setTurn(0);
-          setTutorialInfo('不錯！請嘗試返回選單挑戰下一關。');
-        } else {
-          setTurn(nextTurn);
-        }
-      };
-
-
-      // --- 畫面渲染 ---
-
-      if (appState === 'rules') {
-        return (
-          <div className="min-h-screen bg-stone-100 p-4 font-sans text-gray-800 pb-12">
-            <div className="max-w-5xl mx-auto">
-              {/* Header */}
-              <div className="flex justify-between items-center mb-6 bg-white p-4 rounded-xl shadow-md border-l-8 border-amber-700">
-                <h1 className="text-2xl font-extrabold text-amber-900 flex items-center gap-2"><span className="text-3xl">📖</span> 將棋基本規則與棋子介紹</h1>
-                <button onClick={() => setAppState('menu')} className="px-6 py-2 bg-amber-700 hover:bg-amber-800 text-white font-bold rounded shadow transition">
-                  返回選單
-                </button>
-              </div>
-
-              {/* 規則區塊 */}
-              <div className="bg-white p-6 rounded-xl shadow-lg mb-8 border-t-8 border-blue-500">
-                <h2 className="text-2xl font-bold mb-6 text-gray-800 border-b-2 border-gray-100 pb-2">📜 核心玩法與規則</h2>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div className="bg-blue-50 p-5 rounded-lg border border-blue-100">
-                    <h3 className="text-lg font-bold text-blue-800 mb-2">🎯 遊戲目標 (將死)</h3>
-                    <p className="text-gray-700 leading-relaxed">
-                      將棋是一種兩人對戰的棋盤遊戲。遊戲的唯一目標就是**吃掉（將死）對方的「王將」**。雙方輪流移動一枚棋子，直到其中一方的王將無法逃脫被吃掉的命運為止。
-                    </p>
-                  </div>
-                  <div className="bg-green-50 p-5 rounded-lg border border-green-100">
-                    <h3 className="text-lg font-bold text-green-800 mb-2">♻️ 打入 (Drop)</h3>
-                    <p className="text-gray-700 leading-relaxed">
-                      將棋最大的特色！當你吃掉對方的棋子後，該棋子會變成你的**「持駒」**。在你的回合中，你可以選擇不移動場上的棋子，而是將一枚持駒**「打入」到棋盤上任何一個空位**，作為自己的軍隊使用。
-                    </p>
-                  </div>
-                  <div className="bg-amber-50 p-5 rounded-lg border border-amber-100">
-                    <h3 className="text-lg font-bold text-amber-800 mb-2">🔥 升變 (Promotion)</h3>
-                    <p className="text-gray-700 leading-relaxed">
-                      棋盤最靠近對手的三排稱為**「敵陣（升變區）」**。當你的棋子**進入、離開或在敵陣內移動**時，你可以選擇將棋子翻面進行「升變」。升變後的棋子會獲得更強大的移動能力（通常會變成紅字）。
-                    </p>
-                  </div>
-                  <div className="bg-red-50 p-5 rounded-lg border border-red-100">
-                    <h3 className="text-lg font-bold text-red-800 mb-2">🚫 常見禁手 (犯規)</h3>
-                    <ul className="list-disc pl-5 text-gray-700 space-y-1">
-                      <li>**二步 (Nifu)**：同一條直線上，不能同時存在兩枚你自己**未升變**的「步兵」。</li>
-                      <li>**無處可去**：不能把「步兵」、「香車」打入在最後一排，也不能把「桂馬」打入在最後兩排（因為它們只能往前，會變成無法移動的死棋）。</li>
-                    </ul>
-                  </div>
-                </div>
-              </div>
-
-              {/* 棋子介紹區塊 */}
-              <div className="bg-white p-6 rounded-xl shadow-lg border-t-8 border-green-500">
-                <h2 className="text-2xl font-bold mb-6 text-gray-800 border-b-2 border-gray-100 pb-2">♟️ 棋子走法圖鑑</h2>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {PIECE_GUIDE.map((piece, idx) => (
-                    <div key={idx} className="flex gap-4 p-4 rounded-lg bg-stone-50 border border-stone-200 hover:shadow-md transition">
-                      <div className="flex flex-col gap-2 items-center justify-center shrink-0 w-20">
-                        <div 
-                          className="w-14 h-16 flex items-center justify-center font-bold text-2xl text-gray-900"
-                          style={{ clipPath: 'polygon(50% 0%, 100% 15%, 85% 100%, 15% 100%, 0% 15%)', backgroundImage: 'linear-gradient(to bottom, #fce6b3, #e5b85c)', boxShadow: 'inset 0 0 3px rgba(0,0,0,0.5)' }}
-                        >
-                          <span className="transform -translate-y-[2px]">{PIECES[piece.type].name}</span>
-                        </div>
-                        {PIECES[piece.type].canPromote && (
-                          <div 
-                            className="w-10 h-11 flex items-center justify-center font-bold text-lg text-red-600 opacity-80"
-                            style={{ clipPath: 'polygon(50% 0%, 100% 15%, 85% 100%, 15% 100%, 0% 15%)', backgroundImage: 'linear-gradient(to bottom, #fce6b3, #e5b85c)', boxShadow: 'inset 0 0 2px rgba(0,0,0,0.5)' }}
-                          >
-                            <span className="transform -translate-y-[2px]">{PIECES[piece.type].promotedName}</span>
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex flex-col justify-center">
-                        <h3 className="font-bold text-lg text-gray-800 mb-1">{piece.name}</h3>
-                        <p className="text-sm text-gray-600 mb-2">{piece.desc}</p>
-                        <div className="text-xs bg-red-50 text-red-800 p-2 rounded border border-red-100 font-medium">
-                          {piece.promoteDesc}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
+    const XiangqiRules = ({onBack}) => (
+      <div className="w-full h-full overflow-y-auto p-4 pb-12">
+        <div className="max-w-4xl mx-auto">
+          <div className="flex justify-between items-center mb-6 bg-white p-4 rounded-xl shadow-md border-l-8 border-red-700">
+            <h1 className="text-xl md:text-2xl font-bold text-red-900 flex items-center gap-2"><span className="text-2xl">📖</span> 象棋規則圖鑑</h1><button onClick={onBack} className="px-4 py-2 bg-red-700 hover:bg-red-800 text-white rounded font-bold shadow">返回</button>
           </div>
-        );
-      }
-
-      if (appState === 'menu') {
-        return (
-          <div className="min-h-screen bg-stone-100 p-4 font-sans text-gray-800">
-            <div className="max-w-5xl mx-auto">
-              <div className="text-center py-10">
-                <h1 className="text-5xl font-extrabold text-amber-900 mb-4 tracking-wider">將棋教學模擬器</h1>
-                <p className="text-xl text-gray-600">從基礎規則到高階 AI 對戰，一次滿足。</p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                {/* 區塊0: 規則說明 */}
-                <div className="bg-white p-6 rounded-xl shadow-lg border-t-8 border-yellow-500 md:col-span-2 flex flex-col md:flex-row justify-between items-center gap-4">
-                  <div>
-                    <h2 className="text-2xl font-bold mb-2 flex items-center gap-2"><span className="text-3xl">📖</span> 規則與棋子介紹</h2>
-                    <p className="text-gray-500 text-sm">初學者請先來這裡！了解將棋的基本玩法、打入、升變與各種棋子的移動方式。</p>
-                  </div>
-                  <button onClick={() => setAppState('rules')} className="px-8 py-3 bg-yellow-500 hover:bg-yellow-600 text-white font-bold rounded-lg shadow-lg transform hover:scale-105 transition shrink-0">
-                    閱讀說明
-                  </button>
-                </div>
-
-                {/* 區塊1: 基礎教學 */}
-                <div className="bg-white p-6 rounded-xl shadow-lg border-t-8 border-green-500">
-                  <h2 className="text-2xl font-bold mb-4 flex items-center gap-2"><span className="text-3xl">📘</span> 基礎教學</h2>
-                  <p className="text-gray-500 mb-4 text-sm">學習棋子的基本走法與規則。</p>
-                  <div className="grid grid-cols-1 gap-2">
-                    {TUTORIAL_DATA.map((t, i) => (
-                      <button key={i} onClick={() => startGame({mode: 'tutorial', levelIndex: i})} className="w-full text-left p-3 bg-green-50 hover:bg-green-100 border border-green-200 rounded font-medium transition-colors">
-                        {t.title}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* 區塊2: 戰術演練 */}
-                <div className="bg-white p-6 rounded-xl shadow-lg border-t-8 border-blue-500">
-                  <h2 className="text-2xl font-bold mb-4 flex items-center gap-2"><span className="text-3xl">⚔️</span> 戰術演練</h2>
-                  <p className="text-gray-500 mb-4 text-sm">經典戰術實做，下出關鍵一步後電腦將陪你打完殘局！</p>
-                  <div className="grid grid-cols-1 gap-2">
-                    {TACTICS_DATA.map((t, i) => (
-                      <button key={i} onClick={() => startGame({mode: 'tactic', levelIndex: i})} className="w-full text-left p-3 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded font-medium transition-colors">
-                        {t.title}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* 區塊3: 電腦對戰 */}
-                <div className="bg-white p-6 rounded-xl shadow-lg border-t-8 border-red-500 md:col-span-2">
-                  <h2 className="text-2xl font-bold mb-4 flex items-center gap-2"><span className="text-3xl">🤖</span> 電腦對戰</h2>
-                  <p className="text-gray-500 mb-4 text-sm">選擇適合你的難度，進行完整的一局對戰。</p>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                    {AI_LEVELS.map((ai, i) => (
-                      <button key={i} onClick={() => startGame({mode: 'ai', aiConfig: ai})} className="p-3 bg-red-50 hover:bg-red-500 hover:text-white border border-red-200 rounded font-bold transition-all text-center">
-                        {ai.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* 區塊4: 雙人對戰 */}
-                <div className="bg-white p-6 rounded-xl shadow-lg border-t-8 border-purple-500 md:col-span-2 flex justify-between items-center">
-                  <div>
-                    <h2 className="text-2xl font-bold mb-2 flex items-center gap-2"><span className="text-3xl">🤝</span> 雙人自由對弈</h2>
-                    <p className="text-gray-500 text-sm">與身旁的朋友在同一台設備上切磋棋藝。</p>
-                  </div>
-                  <button onClick={() => startGame({mode: 'pvp'})} className="px-8 py-3 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg shadow-lg transform hover:scale-105 transition">
-                    開始對戰
-                  </button>
-                </div>
-              </div>
-            </div>
+          <div className="bg-white p-6 rounded-xl shadow-lg border-t-4 border-orange-500 mb-6">
+            <h2 className="text-lg font-bold mb-3 text-orange-800">📜 核心規則與術語</h2>
+            <ul className="list-disc pl-5 space-y-2 text-gray-700">
+              <li><strong>將死</strong>：透過各種手段，讓對方的「帥/將」在下一回合必定被吃掉，且對方無法解救，即可獲勝。</li>
+              <li><strong>飛將</strong>：雙方將帥絕對不可在「沒有任何棋子阻擋的同一條直線上」相遇。若輪到您的回合時，您主動移開中間的阻擋物造成兩人直視，則為犯規；反之，若您可以直接利用此規則吃掉對方將帥，則獲勝。</li>
+              <li><strong>九宮格限制</strong>：雙方的「帥/將」與「仕/士」終其一生都不能離開自己陣營畫有斜線的 3x3 區域（九宮格）。</li>
+              <li><strong>不可過河</strong>：「相/象」不能越過中間的楚河漢界進入敵陣。</li>
+            </ul>
           </div>
-        );
-      }
-
-      // --- 遊戲畫面 ---
-      const renderHand = (owner) => {
-        const playerHand = hand[owner] || {};
-        const handKeys = Object.keys(playerHand).filter(k => playerHand[k] > 0);
-        const isMyTurn = turn === owner;
-        const isAi = playConfig.aiConfig && owner === 1;
-
-        return (
-          <div className={`p-4 rounded-lg min-h-[100px] border-2 shadow-inner ${isMyTurn ? 'border-amber-500 bg-amber-50' : 'border-gray-300 bg-gray-50'}`}>
-            <h3 className="text-lg font-bold text-gray-800 mb-2 flex items-center justify-between">
-              <span>{owner === 0 ? '先手 (下方) 持駒' : (isAi ? '電腦 (上方) 持駒' : '後手 (上方) 持駒')}</span>
-              {isMyTurn && !gameOver && <span className={`text-sm px-2 py-1 text-white rounded-full ${isAi ? 'bg-red-500 animate-pulse' : 'bg-amber-500 animate-pulse'}`}>{isAi ? '思考中...' : '輪到你'}</span>}
-            </h3>
-            <div className="flex flex-wrap gap-2">
-              {handKeys.length === 0 && <span className="text-gray-400 text-sm">無</span>}
-              {handKeys.map(type => (
-                <div 
-                  key={type} onClick={() => handleHandClick(type, owner)}
-                  className={`relative w-12 h-14 flex items-center justify-center font-bold text-xl cursor-pointer ${owner === 0 ? 'bg-amber-100 text-gray-900' : 'bg-amber-100 text-gray-900'} border border-amber-900 shadow-sm hover:bg-amber-200 transition-colors ${selected && selected.type === 'hand' && selected.pieceType === type && selected.owner === owner ? 'ring-4 ring-blue-500 ring-offset-1' : ''}`}
-                  style={{ clipPath: 'polygon(50% 0%, 100% 15%, 90% 100%, 10% 100%, 0% 15%)' }}
-                >
-                  {PIECES[type].name}
-                  <span className="absolute -bottom-2 -right-2 bg-red-500 text-white text-xs rounded-full w-5 h-5 flex items-center justify-center z-10">{playerHand[type]}</span>
+          <div className="bg-white p-6 rounded-xl shadow-lg border-t-4 border-red-500">
+            <h2 className="text-lg font-bold mb-4 text-red-800">♟️ 棋子詳細走法</h2>
+            <div className="grid md:grid-cols-2 gap-4">
+              {Object.keys(XQ_PIECES).map(k=>(
+                <div key={k} className="flex gap-4 p-4 bg-stone-50 border rounded-lg items-center shadow-sm">
+                  <div className="w-14 h-14 rounded-full border-2 border-red-700 bg-[#ffecd2] text-red-600 font-bold text-2xl flex items-center justify-center shrink-0 shadow-inner">{XQ_PIECES[k].names[0]}</div>
+                  <div><h3 className="font-bold text-gray-800">{XQ_PIECES[k].names[0]} / {XQ_PIECES[k].names[1]}</h3><p className="text-sm text-gray-600 mt-1">{XQ_PIECES[k].d}</p></div>
                 </div>
               ))}
             </div>
           </div>
-        );
+        </div>
+      </div>
+    );
+
+    const XiangqiView = () => {
+      const [viewState, setViewState] = useState('menu'); const [config, setConfig] = useState(null);
+      const [board, setBoard] = useState([]); const [turn, setTurn] = useState(0);
+      const [selected, setSelected] = useState(null); const [moves, setMoves] = useState([]);
+      const [msg, setMsg] = useState(''); const [gameOver, setGameOver] = useState(false); const [isAIThinking, setIsAIThinking] = useState(false);
+      const [history, setHistory] = useState([]); const [lastMove, setLastMove] = useState(null);
+      const [isFlipped, setIsFlipped] = useState(false); const [showThreat, setShowThreat] = useState(false);
+      const [hintMove, setHintMove] = useState(null); const [threatMap, setThreatMap] = useState(new Set());
+      const [tacticStep, setTacticStep] = useState(0);
+
+      const startGame = (cfg) => {
+        let b; if(cfg.mode==='tutorial') b=XQ_TUTORIALS[cfg.levelIndex].board(); else if(cfg.mode==='tactic') { b=XQ_TACTICS[cfg.levelIndex].board(); cfg.aiConfig = AI_LEVELS[XQ_TACTICS[cfg.levelIndex].aiLevel]; } else b=JSON.parse(JSON.stringify(XQ_INIT));
+        setBoard(b); setTurn(0); setSelected(null); setMoves([]); setHistory([]); setLastMove(null); setHintMove(null); setGameOver(false); setConfig(cfg); setViewState('play'); setTacticStep(0);
+        setMsg(cfg.mode==='tutorial'?XQ_TUTORIALS[cfg.levelIndex].desc : (cfg.mode==='tactic'?(XQ_TACTICS[cfg.levelIndex].seq?XQ_TACTICS[cfg.levelIndex].seq[0].p:'劇本開始') : '對局開始，紅方先行。'));
       };
 
-      let currentTitle = "將棋對局";
-      let currentDesc = "";
-      if (playConfig.mode === 'tutorial') { currentTitle = TUTORIAL_DATA[playConfig.levelIndex].title; currentDesc = TUTORIAL_DATA[playConfig.levelIndex].desc; }
-      if (playConfig.mode === 'tactic') { currentTitle = TACTICS_DATA[playConfig.levelIndex].title; currentDesc = TACTICS_DATA[playConfig.levelIndex].desc; }
-      if (playConfig.mode === 'ai') { currentTitle = `電腦對戰 - ${playConfig.aiConfig.name}`; }
+      useEffect(() => { if(showThreat) { const tm = new Set(); generateAllXqMoves(board, 1-turn).forEach(m=>tm.add(`${m.toR},${m.toC}`)); setThreatMap(tm); } else setThreatMap(new Set()); }, [board, turn, showThreat]);
+
+      useEffect(() => {
+        let isCancelled = false;
+        if(viewState==='play' && turn===1 && !gameOver) {
+          if (config.mode === 'tactic' && XQ_TACTICS[config.levelIndex].seq && tacticStep < XQ_TACTICS[config.levelIndex].seq.length) {
+            const exp = XQ_TACTICS[config.levelIndex].seq[tacticStep];
+            if (exp.o === 1) {
+              setIsAIThinking(true);
+              setTimeout(() => {
+                if(isCancelled) return;
+                setHistory(prev=>[...prev, {board:JSON.parse(JSON.stringify(board)), turn, tacticStep}]);
+                const nb = board.map(row=>[...row]); nb[exp.tR][exp.tC] = nb[exp.fR][exp.fC]; nb[exp.fR][exp.fC] = null;
+                setBoard(nb); setLastMove({fR:exp.fR, fC:exp.fC, tR:exp.tR, tC:exp.tC}); playAudio('move');
+                const nextStep = tacticStep + 1; setTacticStep(nextStep); setTurn(0);
+                if (nextStep < XQ_TACTICS[config.levelIndex].seq.length) setMsg(exp.m + " " + XQ_TACTICS[config.levelIndex].seq[nextStep].p);
+                else setMsg(exp.m + " 戰術成功！自由對弈開始。");
+                setIsAIThinking(false); setHintMove(null);
+              }, 800);
+              return;
+            }
+          }
+
+          if (config.aiConfig) {
+            setIsAIThinking(true); setMsg('電腦思考中...');
+            setTimeout(()=>{
+              if(isCancelled) return;
+              const move = calculateXqAIMove(board, config.aiConfig, 1);
+              if(move) {
+                setHistory(prev=>[...prev, {board:JSON.parse(JSON.stringify(board)), turn, tacticStep}]);
+                const nb = board.map(row=>[...row]); const p = nb[move.fromR][move.fromC]; const target = nb[move.toR][move.toC];
+                nb[move.toR][move.toC] = p; nb[move.fromR][move.fromC] = null;
+                setBoard(nb); setTurn(0); setLastMove({fR:move.fromR, fC:move.fromC, tR:move.toR, tC:move.toC}); playAudio(target ? 'capture' : 'move');
+                if(target?.t==='K') { setGameOver(true); setMsg('電腦獲勝！'); } else setMsg(`電腦移動了 ${XQ_PIECES[p.t].names[1]}`);
+              } else { setGameOver(true); setMsg('電腦無步可走，您贏了！'); } setIsAIThinking(false); setHintMove(null);
+            }, 50);
+          }
+        }
+        return () => { isCancelled = true; setIsAIThinking(false); };
+      }, [turn, gameOver, viewState, board, config, tacticStep]);
+
+      const clickSquare = (r, c) => {
+        if(gameOver || isAIThinking || (config.aiConfig && turn===1)) return;
+        const p = board[r][c]; setHintMove(null);
+        if(selected) {
+          const m = moves.find(m=>m.r===r && m.c===c);
+          if(m) {
+            if (config.mode === 'tactic' && XQ_TACTICS[config.levelIndex].seq && tacticStep < XQ_TACTICS[config.levelIndex].seq.length) {
+              const exp = XQ_TACTICS[config.levelIndex].seq[tacticStep];
+              if (exp.o === 0) {
+                if (selected.r !== exp.fR || selected.c !== exp.fC || r !== exp.tR || c !== exp.tC) {
+                  setMsg('❌ 走錯了！' + exp.p); setSelected(null); setMoves([]); return;
+                }
+              }
+            }
+            setHistory(prev=>[...prev, {board:JSON.parse(JSON.stringify(board)), turn, tacticStep}]);
+            const nb = board.map(row=>[...row]); nb[r][c] = nb[selected.r][selected.c]; nb[selected.r][selected.c] = null;
+            if(isFlyingGeneral(nb)) { setMsg('禁止飛將！無法移動。'); history.pop(); return; }
+            setBoard(nb); setSelected(null); setMoves([]); setLastMove({fR:selected.r, fC:selected.c, tR:r, tC:c}); playAudio(m.cap ? 'capture' : 'move');
+            if(m.cap && board[r][c].t==='K') { setMsg('您贏了！'); setGameOver(true); return; }
+            
+            if (config.mode === 'tactic' && XQ_TACTICS[config.levelIndex].seq && tacticStep < XQ_TACTICS[config.levelIndex].seq.length) {
+              const exp = XQ_TACTICS[config.levelIndex].seq[tacticStep];
+              const nextStep = tacticStep + 1; setTacticStep(nextStep);
+              if (nextStep < XQ_TACTICS[config.levelIndex].seq.length) {
+                const nextExp = XQ_TACTICS[config.levelIndex].seq[nextStep];
+                setTurn(1); setMsg(exp.s + " " + (nextExp.o===0 ? nextExp.p : '等待電腦回應...'));
+              } else { setTurn(1); setMsg(exp.s + " 戰術演練成功！自由對弈開始。"); }
+              return;
+            }
+            if(config.mode==='tutorial') { setTurn(0); setMsg('完成教學！'); } else { setTurn(1-turn); setMsg(turn===0?'黑方回合':'紅方回合'); } return;
+          }
+        }
+        if(p && p.o===turn) { setSelected({r,c}); setMoves(getXqMoves(board, r, c)); if(config.mode!=='tactic') setMsg(XQ_PIECES[p.t].names[turn] + "：" + XQ_PIECES[p.t].d); } else { setSelected(null); setMoves([]); }
+      };
+
+      const handleUndo = () => { if(history.length>0){const l=history.pop();setBoard(l.board);setTurn(l.turn);setTacticStep(l.tacticStep||0);setHistory([...history]);setLastMove(null);setHintMove(null);setGameOver(false);setMsg('已悔棋。');} };
+
+      if(viewState === 'rules') return <XiangqiRules onBack={()=>setViewState('menu')} />;
+      if(viewState === 'menu') return <GameMenu title="中國象棋" emoji="🔴" colorClass="text-red-900" borderClass="border-yellow-500" bgClass="bg-yellow-500 hover:bg-yellow-600" tutorials={XQ_TUTORIALS} tactics={XQ_TACTICS} onStart={startGame} onRules={()=>setViewState('rules')} />;
 
       return (
-        <div className="min-h-screen bg-stone-100 p-4 font-sans text-gray-800">
-          <div className="max-w-6xl mx-auto">
-            
-            {/* 控制列 */}
-            <div className="flex flex-col sm:flex-row justify-between items-center mb-6 bg-white p-4 rounded-xl shadow-md border-l-8 border-amber-700">
-              <div className="mb-4 sm:mb-0 text-center sm:text-left">
-                <h1 className="text-2xl font-extrabold text-amber-900">{currentTitle}</h1>
-                {currentDesc && <p className="text-gray-600 mt-1 max-w-2xl text-sm">{currentDesc}</p>}
-              </div>
-              <div className="flex gap-2">
-                <button onClick={() => startGame(playConfig)} className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold rounded shadow transition">
-                  重新開始
-                </button>
-                <button onClick={backToMenu} className="px-4 py-2 bg-amber-700 hover:bg-amber-800 text-white font-bold rounded shadow transition">
-                  返回選單
-                </button>
+        <div className="flex flex-col items-center w-full h-full p-2 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-2xl flex justify-between items-center bg-white p-3 rounded-xl shadow-sm mb-2 border-l-8 border-red-700">
+            <h1 className="text-lg sm:text-xl font-bold text-red-900 truncate">{config.mode==='ai'?'電腦對戰':(config.mode==='pvp'?'雙人對弈':(config.mode==='tactic'?'戰術演練':'基礎教學'))}</h1>
+            <div className="flex gap-2 shrink-0"><button onClick={()=>startGame(config)} className="px-3 py-1.5 bg-gray-200 hover:bg-gray-300 rounded font-bold text-xs sm:text-sm">重來</button><button onClick={()=>setViewState('menu')} className="px-3 py-1.5 bg-red-700 hover:bg-red-800 text-white rounded font-bold text-xs sm:text-sm">返回</button></div>
+          </div>
+          <ControlPanel onUndo={handleUndo} onHint={()=>{if(config.mode==='tactic' && tacticStep < XQ_TACTICS[config.levelIndex].seq?.length) return; const m=calculateXqAIMove(board, {depth:2,noise:0,beam:5,bonus:true}, turn); if(m) setHintMove(m);}} toggleFlip={()=>setIsFlipped(!isFlipped)} isFlipped={isFlipped} toggleThreat={()=>setShowThreat(!showThreat)} showThreat={showThreat} canUndo={history.length>0 && !(config.aiConfig && turn===1)} />
+          <div className="bg-yellow-50 p-3 rounded-xl shadow-sm mb-3 w-full max-w-2xl text-center text-sm sm:text-lg text-yellow-900 font-bold border border-yellow-200">{msg}</div>
+          <div className="relative p-1 sm:p-4 rounded-xl shadow-xl border-4 border-[#8b4513] bg-[#d2a65d]">
+            <div className={`relative w-[315px] h-[350px] sm:w-[450px] sm:h-[500px] board-transition`} style={{transform: isFlipped ? 'rotate(180deg)' : 'none'}}>
+              <XiangqiBoardSVG />
+              <div className="absolute inset-0 grid grid-rows-10 z-10">
+                {board.map((row, r) => (
+                  <div key={`r-${r}`} className="grid grid-cols-9">
+                    {row.map((piece, c) => {
+                      const isVal = moves.some(m=>m.r===r && m.c===c); const isSel = selected && selected.r===r && selected.c===c;
+                      const isLast = lastMove && ((lastMove.fR===r && lastMove.fC===c) || (lastMove.tR===r && lastMove.tC===c));
+                      const isHint = hintMove && ((hintMove.fromR===r && hintMove.fromC===c) || (hintMove.toR===r && hintMove.toC===c));
+                      return (
+                        <div key={`${r}-${c}`} onClick={()=>clickSquare(r,c)} className={`relative flex justify-center items-center cursor-pointer hover:bg-black/10 rounded-full ${isLast?'bg-yellow-200/50 mix-blend-multiply':''} ${isHint?'bg-amber-300/60 ring-2 ring-amber-500':''} ${threatMap.has(`${r},${c}`)?'bg-red-500/40 mix-blend-multiply':''}`}>
+                          {isVal && <div className="absolute w-3 h-3 sm:w-4 sm:h-4 bg-green-500 rounded-full opacity-60 z-0"></div>}
+                          {piece && <div className={`piece-transition w-[85%] h-[85%] rounded-full flex items-center justify-center font-bold text-lg sm:text-2xl shadow-md border-2 bg-[#ffecd2] ${piece.o===0?'text-red-600 border-red-700':'text-black border-gray-800'} ${isSel?'ring-4 ring-yellow-400':''}`} style={{transform: isFlipped ? 'rotate(180deg)' : 'none'}}>{XQ_PIECES[piece.t].names[piece.o]}</div>}
+                        </div>
+                      )
+                    })}
+                  </div>
+                ))}
               </div>
             </div>
-
-            <div className="flex flex-col lg:flex-row gap-8 relative">
-              {isAIThinking && <div className="absolute inset-0 z-40 bg-transparent cursor-wait"></div>}
-
-              {/* 左側：遊戲區域 */}
-              <div className="flex-1 flex flex-col items-center">
-                <div className="w-full max-w-lg mb-4">{renderHand(1)}</div>
-
-                <div className="relative bg-[#dcb35c] p-2 sm:p-4 rounded border-4 border-amber-900 shadow-2xl overflow-x-auto w-full max-w-[min(100vw,500px)]">
-                  <div className="grid grid-cols-9 gap-0 border-t border-l border-amber-900/50">
-                    {board.map((row, rIndex) => 
-                      row.map((piece, cIndex) => {
-                        const isSelected = selected && selected.type === 'board' && selected.row === rIndex && selected.col === cIndex;
-                        const isValidMove = validMoves.some(m => m.row === rIndex && m.col === cIndex);
-                        const isCapture = isValidMove && piece;
-
-                        return (
-                          <div 
-                            key={`${rIndex}-${cIndex}`} onClick={() => handleSquareClick(rIndex, cIndex)}
-                            className={`w-8 h-8 sm:w-10 sm:h-10 md:w-12 md:h-12 border-b border-r border-amber-900/50 flex justify-center items-center relative cursor-pointer ${isValidMove ? (isCapture ? 'bg-red-400/50' : 'bg-blue-400/40') : 'hover:bg-black/5'} ${isSelected ? 'bg-yellow-300/60' : ''}`}
-                          >
-                            {isValidMove && !isCapture && <div className="absolute w-2 h-2 sm:w-3 sm:h-3 bg-blue-600 rounded-full opacity-60"></div>}
-                            {piece && (
-                              <div 
-                                className={`w-[85%] h-[90%] flex items-center justify-center font-bold text-lg sm:text-xl md:text-2xl select-none ${piece.owner === 1 ? 'rotate-180 text-gray-900' : 'text-gray-900'} ${piece.promoted ? 'text-red-600 font-extrabold' : ''}`}
-                                style={{ clipPath: 'polygon(50% 0%, 100% 15%, 85% 100%, 15% 100%, 0% 15%)', backgroundImage: 'linear-gradient(to bottom, #fce6b3, #e5b85c)', boxShadow: 'inset 0 0 2px rgba(0,0,0,0.5)' }}
-                              >
-                                <span className="transform -translate-y-[2px]">{piece.promoted ? PIECES[piece.type].promotedName : PIECES[piece.type].name}</span>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-
-                <div className="w-full max-w-lg mt-4">{renderHand(0)}</div>
-              </div>
-
-              {/* 右側：教學資訊面板 */}
-              <div className="w-full lg:w-80 flex flex-col gap-4">
-                <div className="bg-white p-6 rounded-xl shadow-md border-t-4 border-blue-500 relative overflow-hidden">
-                  {isAIThinking && <div className="absolute top-0 left-0 w-full h-1 bg-blue-500 animate-pulse"></div>}
-                  <h2 className="text-xl font-bold mb-4 flex items-center gap-2"><span className="text-2xl">💡</span> 即時動態</h2>
-                  <div className="min-h-[120px] text-gray-700 bg-blue-50 p-4 rounded-lg border border-blue-100 leading-relaxed text-lg">
-                    {tutorialInfo || '請點擊您的棋子開始行動。這裡會顯示走法說明或電腦的動作。'}
-                  </div>
-                </div>
-                
-                {/* 簡易規則提示 */}
-                <div className="bg-white p-6 rounded-xl shadow-md">
-                  <h2 className="text-lg font-bold mb-3 text-gray-700">新手提示</h2>
-                  <ul className="list-disc pl-5 space-y-1 text-gray-600 text-sm">
-                    <li>將死對方的「王將」即可獲勝。</li>
-                    <li>吃到的棋子可作為「持駒」打入空位。</li>
-                    <li>進入最上方三排可選擇升變。</li>
-                    <li>同一縱列不可有兩顆未升變己方步兵。</li>
-                  </ul>
-                </div>
-              </div>
-            </div>
-
-            {/* 彈出視窗：升變確認 */}
-            {promotionPrompt && (
-              <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-                <div className="bg-white p-6 rounded-xl shadow-2xl max-w-sm w-full text-center">
-                  <h2 className="text-2xl font-bold mb-4 text-amber-900">進入升變區！</h2>
-                  <p className="mb-6 text-gray-600">您的棋子可以升變了，是否要升變？</p>
-                  <div className="flex justify-center gap-4">
-                    <button onClick={() => handlePromotionChoice(true)} className="px-6 py-3 bg-red-600 hover:bg-red-700 text-white font-bold rounded-lg shadow-lg">是 (升變)</button>
-                    <button onClick={() => handlePromotionChoice(false)} className="px-6 py-3 bg-gray-500 hover:bg-gray-600 text-white font-bold rounded-lg shadow-lg">否 (不變)</button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* 彈出視窗：遊戲結束 */}
-            {gameOver && (
-              <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-                <div className="bg-white p-8 rounded-xl shadow-2xl max-w-sm w-full text-center">
-                  <h2 className="text-4xl font-black mb-4 text-amber-600">遊戲結束</h2>
-                  <p className="text-2xl mb-8 font-bold text-gray-800">
-                    {winner === 0 ? '🎉 先手 (您) 獲勝！' : '💥 後手 (電腦) 獲勝！'}
-                  </p>
-                  <div className="flex gap-2 justify-center">
-                    <button onClick={() => startGame(playConfig)} className="px-6 py-3 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg shadow-lg">再來一局</button>
-                    <button onClick={backToMenu} className="px-6 py-3 bg-gray-600 hover:bg-gray-700 text-white font-bold rounded-lg shadow-lg">返回選單</button>
-                  </div>
-                </div>
-              </div>
-            )}
-
+            {isAIThinking && <div className="absolute inset-0 bg-transparent cursor-wait z-50"></div>}
           </div>
         </div>
       );
-    }
+    };
 
-    // 掛載應用程式
-    const root = ReactDOM.createRoot(document.getElementById('root'));
-    root.render(<App />);
+    // ==========================================
+    // 西洋棋 (Chess) 模組
+    // ==========================================
+    const CHESS_INFO = { K: { sym:['♔','♚'], name: '國王 (King)', d: '每次向周圍8方向走一格。若沒被將軍、未動過，可與未動過的城堡進行「王車易位」。' }, Q: { sym:['♕','♛'], name: '皇后 (Queen)', d: '最強大的棋子，可沿著「直線」或「斜線」移動任意格數。' }, R: { sym:['♖','♜'], name: '城堡 (Rook)', d: '可沿「直線」移動任意格數。' }, B: { sym:['♗','♝'], name: '主教 (Bishop)', d: '可沿「斜線」移動任意格數。' }, N: { sym:['♘','♞'], name: '騎士 (Knight)', d: '特殊的 L 型跳躍，且是全場唯一能「越過」障礙的單位。' }, P: { sym:['♙','♟'], name: '士兵 (Pawn)', d: '直走一格，吃子斜吃一格。首步可走兩格。到底線可升變。' } };
+    const CHESS_INIT = [ [{t:'R',o:1}, {t:'N',o:1}, {t:'B',o:1}, {t:'Q',o:1}, {t:'K',o:1}, {t:'B',o:1}, {t:'N',o:1}, {t:'R',o:1}], Array(8).fill({t:'P',o:1}), Array(8).fill(null), Array(8).fill(null), Array(8).fill(null), Array(8).fill(null), Array(8).fill({t:'P',o:0}), [{t:'R',o:0}, {t:'N',o:0}, {t:'B',o:0}, {t:'Q',o:0}, {t:'K',o:0}, {t:'B',o:0}, {t:'N',o:0}, {t:'R',o:0}] ];
+    
+    const getChessMoves = (board, r, c, castling, epSquare) => {
+      const p = board[r][c]; if(!p) return []; const moves = [];
+      const add = (nr, nc, isEP=false) => { if(nr<0||nr>7||nc<0||nc>7) return false; const target = board[nr][nc]; if(!target && !isEP) { moves.push({r:nr, c:nc}); return true; } if(isEP || (target && target.o !== p.o)) moves.push({r:nr, c:nc, cap:true, isEP}); return false; };
+      switch(p.t) {
+        case 'P': const dir = p.o===0 ? -1 : 1; const startR = p.o===0 ? 6 : 1;
+          if(r+dir>=0 && r+dir<=7 && !board[r+dir][c]) { moves.push({r:r+dir, c}); if(r===startR && !board[r+dir*2][c]) moves.push({r:r+dir*2, c}); }
+          if(r+dir>=0 && r+dir<=7) { if(c>0 && board[r+dir][c-1] && board[r+dir][c-1].o !== p.o) moves.push({r:r+dir, c:c-1, cap:true}); if(c<7 && board[r+dir][c+1] && board[r+dir][c+1].o !== p.o) moves.push({r:r+dir, c:c+1, cap:true}); if(epSquare && epSquare.r === r+dir && Math.abs(epSquare.c - c) === 1) moves.push({r:epSquare.r, c:epSquare.c, cap:true, isEP:true}); } break;
+        case 'N': [[2,1],[2,-1],[-2,1],[-2,-1],[1,2],[1,-2],[-1,2],[-1,-2]].forEach(([dr,dc])=>add(r+dr, c+dc)); break;
+        case 'K': [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]].forEach(([dr,dc])=>add(r+dr, c+dc)); 
+          if(p.o===0) { if(castling?.wK && !board[7][5] && !board[7][6]) moves.push({r:7, c:6, isCastling:true, rookF:7, rookT:5}); if(castling?.wQ && !board[7][1] && !board[7][2] && !board[7][3]) moves.push({r:7, c:2, isCastling:true, rookF:0, rookT:3}); } 
+          else { if(castling?.bK && !board[0][5] && !board[0][6]) moves.push({r:0, c:6, isCastling:true, rookF:7, rookT:5}); if(castling?.bQ && !board[0][1] && !board[0][2] && !board[0][3]) moves.push({r:0, c:2, isCastling:true, rookF:0, rookT:3}); } break;
+        case 'R': case 'B': case 'Q': const dirs = []; if(p.t==='R' || p.t==='Q') dirs.push([1,0],[-1,0],[0,1],[0,-1]); if(p.t==='B' || p.t==='Q') dirs.push([1,1],[1,-1],[-1,1],[-1,-1]); dirs.forEach(([dr,dc])=>{ let nr=r+dr, nc=c+dc; while(add(nr, nc)){ nr+=dr; nc+=dc; } }); break;
+      } return moves;
+    };
+    const generateAllChessMoves = (b, o, c, ep) => { const moves = []; for(let r=0; r<8; r++) for(let col=0; col<8; col++) if(b[r][col] && b[r][col].o === o) { getChessMoves(b, r, col, c, ep).forEach(m => { let promo = (b[r][col].t==='P' && (m.r===0 || m.r===7)) ? 'Q' : null; moves.push({ fromR: r, fromC: col, toR: m.r, toC: m.c, capture: m.cap, promo, isEP: m.isEP, isCastling: m.isCastling, rookF: m.rookF, rookT: m.rookT }); }); } return moves; };
+    const applyChessMoveV = (b, m, castling) => { const nb = b.map(row=>[...row]); const p = nb[m.fromR][m.fromC]; nb[m.toR][m.toC] = m.promo ? {t:m.promo, o:p.o} : p; nb[m.fromR][m.fromC] = null; if(m.isEP) nb[p.o===0 ? m.toR+1 : m.toR-1][m.toC] = null; if(m.isCastling) { nb[m.toR][m.rookT] = nb[m.fromR][m.rookF]; nb[m.fromR][m.rookF] = null; } const nC = {...castling}; if(p.t==='K') { if(p.o===0) {nC.wK=false; nC.wQ=false;} else {nC.bK=false; nC.bQ=false;} } if(p.t==='R') { if(m.fromR===7&&m.fromC===7) nC.wK=false; if(m.fromR===7&&m.fromC===0) nC.wQ=false; if(m.fromR===0&&m.fromC===7) nC.bK=false; if(m.fromR===0&&m.fromC===0) nC.bQ=false; } let nEP = null; if(p.t==='P' && Math.abs(m.toR - m.fromR)===2) nEP = {r: (m.fromR+m.toR)/2, c: m.fromC}; return { nb, nC, nEP }; };
+    const evaluateChessBoard = (b, bonus) => { let s = 0; const V = { K: 100000, Q: 900, R: 500, B: 330, N: 320, P: 100 }; for(let r=0; r<8; r++) for(let c=0; c<8; c++) { const p = b[r][c]; if(p) { let v = V[p.t]; if(bonus && p.t!=='K') { v += (p.o===0 ? 7-r : r) * 3; if(c>=3&&c<=4&&r>=3&&r<=4) v += 10; } s += p.o===0 ? v : -v; } } return s; };
+    const calculateChessAIMove = (board, config, castling, epSquare, aiTurn = 1) => {
+      const { depth, noise, beam, bonus } = config;
+      const search = (b, d, alpha, beta, isMax, cC, cEP) => {
+        if(d===0) return evaluateChessBoard(b, bonus) + (Math.random()-0.5)*noise;
+        let moves = generateAllChessMoves(b, isMax?0:1, cC, cEP); if(moves.length===0) return isMax ? -999999 : 999999;
+        if(d>1) { moves = moves.map(m => { const {nb} = applyChessMoveV(b, m, cC); return { move:m, score:evaluateChessBoard(nb, bonus), nb }; }).sort((a,b) => isMax ? b.score-a.score : a.score-b.score).slice(0, beam).map(obj=>obj.move); }
+        if(isMax) { let mx = -Infinity; for(let m of moves) { const {nb, nC, nEP} = applyChessMoveV(b, m, cC); mx = Math.max(mx, search(nb, d-1, alpha, beta, false, nC, nEP)); alpha = Math.max(alpha, mx); if(beta <= alpha) break; } return mx; } 
+        else { let mn = Infinity; for(let m of moves) { const {nb, nC, nEP} = applyChessMoveV(b, m, cC); mn = Math.min(mn, search(nb, d-1, alpha, beta, true, nC, nEP)); beta = Math.min(beta, mn); if(beta <= alpha) break; } return mn; }
+      };
+      let best = [], targetScore = aiTurn === 0 ? -Infinity : Infinity; let moves = generateAllChessMoves(board, aiTurn, castling, epSquare); if(moves.length===0) return null;
+      for(let m of moves) { 
+        const {nb, nC, nEP} = applyChessMoveV(board, m, castling); 
+        let ev = depth>1 ? search(nb, depth-1, -Infinity, Infinity, aiTurn===1, nC, nEP) : (evaluateChessBoard(nb, bonus) + (Math.random()-0.5)*noise); 
+        if(aiTurn === 0) { if(ev > targetScore) { targetScore = ev; best = [m]; } else if(ev === targetScore) best.push(m); }
+        else { if(ev < targetScore) { targetScore = ev; best = [m]; } else if(ev === targetScore) best.push(m); }
+      } return best[Math.floor(Math.random()*best.length)];
+    };
+
+    const CHESS_TUTORIALS = [ { title: "第一課：小兵吃子", board: () => { const b=Array(8).fill(null).map(()=>Array(8).fill(null)); b[6][4]={t:'P',o:0}; b[5][5]={t:'P',o:1}; return b; } }, { title: "第二課：騎士跳躍", board: () => { const b=Array(8).fill(null).map(()=>Array(8).fill(null)); b[4][4]={t:'N',o:0}; b[2][5]={t:'Q',o:1}; return b; } }, { title: "第三課：兵升變", board: () => { const b=Array(8).fill(null).map(()=>Array(8).fill(null)); b[1][0]={t:'P',o:0}; return b; } } ];
+    const CHESS_TACTICS = [
+      { title: "戰術一：分叉 (Fork)", board: () => { const b=Array(8).fill(null).map(()=>Array(8).fill(null)); b[2][2]={t:'K',o:1}; b[2][6]={t:'R',o:1}; b[5][4]={t:'N',o:0}; return b; }, aiLevel: 3, seq: [{o:0, fR:5, fC:4, tR:3, tC:3, p:"💡 請跳動騎士，同時瞄準國王與城堡！", s:"將軍！黑王被迫移動。"}, {o:1, fR:2, fC:2, tR:1, tC:2, m:"黑王逃離威脅。"}, {o:0, fR:3, fC:3, tR:2, tC:6, p:"💡 收下戰利品吧！", s:"完美分叉！"}] },
+      { title: "戰術二：牽制 (Pin)", board: () => { const b=Array(8).fill(null).map(()=>Array(8).fill(null)); b[0][4]={t:'K',o:1}; b[1][3]={t:'N',o:1}; b[4][0]={t:'B',o:0}; return b; }, aiLevel: 4, seq: [{o:0, fR:4, fC:0, tR:2, tC:2, p:"💡 請移動主教，將黑方騎士『釘』在國王前面！", s:"牽制成功！騎士被釘死了。"}] },
+      { title: "戰術三：串擊 (Skewer)", board: () => { const b=Array(8).fill(null).map(()=>Array(8).fill(null)); b[0][4]={t:'K',o:1}; b[0][7]={t:'Q',o:1}; b[4][4]={t:'R',o:0}; return b; }, aiLevel: 3, seq: [{o:0, fR:4, fC:4, tR:0, tC:4, p:"💡 請用城堡給予黑王致命的一擊 (將軍)！", s:"將軍！黑王擋住了皇后的逃生路線。"}, {o:1, fR:0, fC:4, tR:1, tC:3, m:"黑王被迫移開。"}, {o:0, fR:0, fC:4, tR:0, tC:7, p:"💡 現在吃掉後方的皇后！", s:"串擊成功！"}] },
+      { title: "戰術四：走廊殺 (Back Rank)", board: () => { const b=Array(8).fill(null).map(()=>Array(8).fill(null)); b[0][6]={t:'K',o:1}; b[1][5]={t:'P',o:1}; b[1][6]={t:'P',o:1}; b[1][7]={t:'P',o:1}; b[7][4]={t:'R',o:0}; return b; }, aiLevel: 4, seq: [{o:0, fR:7, fC:4, tR:0, tC:4, p:"💡 請將城堡移到底線將軍！", s:"絕殺！黑王被自己的小兵困死了。"}] },
+      { title: "戰術五：消除防禦", board: () => { const b=Array(8).fill(null).map(()=>Array(8).fill(null)); b[0][6]={t:'K',o:1}; b[1][6]={t:'R',o:1}; b[2][5]={t:'N',o:1}; b[7][6]={t:'R',o:0}; b[5][2]={t:'B',o:0}; return b; }, aiLevel: 5, seq: [{o:0, fR:5, fC:2, tR:2, tC:5, p:"💡 黑方的城堡被騎士保護著。請先用主教吃掉騎士！", s:"防禦消除！"}, {o:1, fR:0, fC:6, tR:0, tC:7, m:"黑王移動。"}, {o:0, fR:7, fC:6, tR:1, tC:6, p:"💡 現在可以安全吃掉城堡了！", s:"漂亮！請贏下殘局。"}] }
+    ];
+
+    const ChessRules = ({onBack}) => (
+      <div className="w-full h-full overflow-y-auto p-4 pb-12">
+        <div className="max-w-4xl mx-auto">
+          <div className="flex justify-between items-center mb-6 bg-white p-4 rounded-xl shadow-md border-l-8 border-blue-700">
+            <h1 className="text-xl md:text-2xl font-bold text-blue-900 flex items-center gap-2"><span className="text-2xl">📖</span> 西洋棋規則圖鑑</h1><button onClick={onBack} className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded font-bold shadow">返回</button>
+          </div>
+          <div className="bg-white p-6 rounded-xl shadow-lg border-t-4 border-indigo-500 mb-6">
+            <h2 className="text-lg font-bold mb-3 text-indigo-800">📜 核心規則與特殊走法</h2>
+            <ul className="list-disc pl-5 space-y-2 text-gray-700">
+              <li><strong>將死 (Checkmate)</strong>：攻擊對方的國王，且對方在下一回合無法透過移動、阻擋或吃子來解除危機，即可獲勝。</li>
+              <li><strong>逼和 (Stalemate)</strong>：輪到一方行動，其國王並未被將軍，但卻「沒有任何合法步」可走時，判定為平局（和局）。</li>
+              <li><strong>兵升變 (Promotion)</strong>：當小兵成功走到棋盤最底線時，必須立刻變為「皇后、城堡、主教或騎士」其中一種（通常選擇最強的皇后）。本系統將彈出視窗讓您選擇。</li>
+              <li><strong>吃過路兵 (En Passant)</strong>：當敵方小兵在初始位置「一次走兩格」，且剛好停在您的小兵旁邊時。在「下一回合」，您的小兵可以斜走一格，吃掉該敵方小兵。必須立刻決定，錯過此回合即無效。</li>
+              <li><strong>王車易位 (Castling)</strong>：國王與城堡同時移動的絕招。條件：1.國王與城堡從未移動過。2.兩者之間沒有棋子。3.國王目前未被將軍。4.國王經過與到達的格子未受敵方攻擊。</li>
+            </ul>
+          </div>
+          <div className="bg-white p-6 rounded-xl shadow-lg border-t-4 border-blue-500">
+            <h2 className="text-lg font-bold mb-4 text-blue-800">♟️ 棋子詳細走法</h2>
+            <div className="grid md:grid-cols-2 gap-4">
+              {Object.keys(CHESS_INFO).map(k=>(
+                <div key={k} className="flex gap-4 p-4 bg-stone-50 border rounded-lg items-center shadow-sm">
+                  <div className="w-14 h-14 rounded bg-stone-800 text-white font-bold text-4xl flex items-center justify-center shrink-0 shadow-inner">{CHESS_INFO[k].sym[0]}</div>
+                  <div><h3 className="font-bold text-gray-800">{CHESS_INFO[k].name}</h3><p className="text-sm text-gray-600 mt-1">{CHESS_INFO[k].d}</p></div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+
+    const ChessView = () => {
+      const [viewState, setViewState] = useState('menu'); const [config, setConfig] = useState(null);
+      const [board, setBoard] = useState([]); const [turn, setTurn] = useState(0);
+      const [selected, setSelected] = useState(null); const [moves, setMoves] = useState([]);
+      const [msg, setMsg] = useState(''); const [gameOver, setGameOver] = useState(false); const [isAIThinking, setIsAIThinking] = useState(false);
+      const [history, setHistory] = useState([]); const [lastMove, setLastMove] = useState(null);
+      const [isFlipped, setIsFlipped] = useState(false); const [showThreat, setShowThreat] = useState(false);
+      const [hintMove, setHintMove] = useState(null); const [threatMap, setThreatMap] = useState(new Set());
+      const [castling, setCastling] = useState({wK:true, wQ:true, bK:true, bQ:true}); const [epSquare, setEpSquare] = useState(null); const [promoModal, setPromoModal] = useState(null);
+      const [tacticStep, setTacticStep] = useState(0);
+
+      const startGame = (cfg) => {
+        let b; if(cfg.mode==='tutorial') b=CHESS_TUTORIALS[cfg.levelIndex].board(); else if(cfg.mode==='tactic') { b=CHESS_TACTICS[cfg.levelIndex].board(); cfg.aiConfig=AI_LEVELS[CHESS_TACTICS[cfg.levelIndex].aiLevel]; } else b=JSON.parse(JSON.stringify(CHESS_INIT));
+        setBoard(b); setTurn(0); setSelected(null); setMoves([]); setHistory([]); setLastMove(null); setHintMove(null); setGameOver(false); setCastling({wK:true, wQ:true, bK:true, bQ:true}); setEpSquare(null); setPromoModal(null); setConfig(cfg); setViewState('play'); setTacticStep(0);
+        setMsg(cfg.mode==='tutorial'?CHESS_TUTORIALS[cfg.levelIndex].desc : (cfg.mode==='tactic'?(CHESS_TACTICS[cfg.levelIndex].seq?CHESS_TACTICS[cfg.levelIndex].seq[0].p:'劇本開始') : '對局開始，白方先行。'));
+      };
+
+      useEffect(() => { if(showThreat) { const tm = new Set(); generateAllChessMoves(board, 1-turn, castling, epSquare).forEach(m=>tm.add(`${m.toR},${m.toC}`)); setThreatMap(tm); } else setThreatMap(new Set()); }, [board, turn, showThreat, castling, epSquare]);
+
+      useEffect(() => {
+        let isCancelled = false;
+        if(viewState==='play' && turn===1 && !gameOver && !promoModal) {
+          if (config.mode === 'tactic' && CHESS_TACTICS[config.levelIndex].seq && tacticStep < CHESS_TACTICS[config.levelIndex].seq.length) {
+            const exp = CHESS_TACTICS[config.levelIndex].seq[tacticStep];
+            if (exp.o === 1) {
+              setIsAIThinking(true);
+              setTimeout(() => {
+                if(isCancelled) return;
+                const virtualM = {fromR:exp.fR, fromC:exp.fC, toR:exp.tR, toC:exp.tC, promo:exp.promo};
+                setHistory(prev=>[...prev, {board:JSON.parse(JSON.stringify(board)), turn, castling: {...castling}, epSquare, tacticStep}]);
+                const {nb, nC, nEP} = applyChessMoveV(board, virtualM, castling);
+                setBoard(nb); setCastling(nC); setEpSquare(nEP); setLastMove({fR:exp.fR, fC:exp.fC, tR:exp.tR, tC:exp.tC}); playAudio('move');
+                const nextStep = tacticStep + 1; setTacticStep(nextStep); setTurn(0);
+                if (nextStep < CHESS_TACTICS[config.levelIndex].seq.length) setMsg(exp.m + " " + CHESS_TACTICS[config.levelIndex].seq[nextStep].p);
+                else setMsg(exp.m + " 戰術成功！自由對弈開始。");
+                setIsAIThinking(false); setHintMove(null);
+              }, 800);
+              return;
+            }
+          }
+
+          if (config.aiConfig) {
+            setIsAIThinking(true); setMsg('電腦思考中...');
+            setTimeout(()=>{
+              if(isCancelled) return;
+              const move = calculateChessAIMove(board, config.aiConfig, castling, epSquare, 1);
+              if(move) {
+                setHistory(prev=>[...prev, {board:JSON.parse(JSON.stringify(board)), turn, castling: {...castling}, epSquare, tacticStep}]);
+                const {nb, nC, nEP} = applyChessMoveV(board, move, castling);
+                setBoard(nb); setCastling(nC); setEpSquare(nEP); setTurn(0); setLastMove({fR:move.fromR, fC:move.fromC, tR:move.toR, tC:move.toC}); playAudio(move.capture ? 'capture' : 'move');
+                if(move.capture && board[move.toR][move.toC]?.t==='K') { setGameOver(true); setMsg('電腦獲勝！'); } else setMsg('電腦已移動。');
+              } else { setGameOver(true); setMsg('電腦無步可走，您贏了！'); } setIsAIThinking(false); setHintMove(null);
+            }, 50);
+          }
+        }
+        return () => { isCancelled = true; setIsAIThinking(false); };
+      }, [turn, gameOver, promoModal, viewState, board, config, tacticStep]);
+
+      const applyMoveState = (m, promoOverride=null) => {
+        setHistory(prev=>[...prev, {board:JSON.parse(JSON.stringify(board)), turn, castling:{...castling}, epSquare, tacticStep}]);
+        const virtualM = {...m, promo: promoOverride}; const {nb, nC, nEP} = applyChessMoveV(board, virtualM, castling);
+        setBoard(nb); setCastling(nC); setEpSquare(nEP); setSelected(null); setMoves([]); setLastMove({fR:m.fromR, fC:m.fromC, tR:m.toR, tC:m.toC}); playAudio(m.capture ? 'capture' : 'move');
+        if(m.capture && board[m.toR][m.toC]?.t==='K') { setMsg('Checkmate! 您贏了！'); setGameOver(true); return; }
+        
+        if (config.mode === 'tactic' && CHESS_TACTICS[config.levelIndex].seq && tacticStep < CHESS_TACTICS[config.levelIndex].seq.length) {
+          const exp = CHESS_TACTICS[config.levelIndex].seq[tacticStep];
+          const nextStep = tacticStep + 1; setTacticStep(nextStep);
+          if (nextStep < CHESS_TACTICS[config.levelIndex].seq.length) {
+            const nextExp = CHESS_TACTICS[config.levelIndex].seq[nextStep];
+            setTurn(1); setMsg(exp.s + " " + (nextExp.o===0 ? nextExp.p : '等待電腦回應...'));
+          } else { setTurn(1); setMsg(exp.s + " 戰術演練成功！自由對弈開始。"); }
+          return;
+        }
+        if(config.mode==='tutorial') { setTurn(0); setMsg('完成！'); } else { setTurn(1-turn); setMsg(turn===0?'黑方回合':'白方回合'); }
+      };
+
+      const clickSquare = (r, c) => {
+        if(gameOver || isAIThinking || (config.aiConfig && turn===1) || promoModal) return;
+        const p = board[r][c]; setHintMove(null);
+        if(selected) {
+          const m = moves.find(m=>m.r===r && m.c===c);
+          if(m) { 
+            if (config.mode === 'tactic' && CHESS_TACTICS[config.levelIndex].seq && tacticStep < CHESS_TACTICS[config.levelIndex].seq.length) {
+              const exp = CHESS_TACTICS[config.levelIndex].seq[tacticStep];
+              if (exp.o === 0) {
+                if (selected.r !== exp.fR || selected.c !== exp.fC || r !== exp.tR || c !== exp.tC) {
+                  setMsg('❌ 走錯了！' + exp.p); setSelected(null); setMoves([]); return;
+                }
+              }
+            }
+            const virtualM = {fromR:selected.r, fromC:selected.c, toR:r, toC:c, capture:m.cap, isEP:m.isEP, isCastling:m.isCastling, rookF:m.rookF, rookT:m.rookT}; 
+            if(board[selected.r][selected.c].t==='P' && (r===0||r===7)) { setPromoModal(virtualM); return; } 
+            applyMoveState(virtualM); return; 
+          }
+        }
+        if(p && p.o===turn) { setSelected({r,c}); setMoves(getChessMoves(board, r, c, castling, epSquare)); if(config.mode!=='tactic') setMsg(CHESS_INFO[p.t].name + "：" + CHESS_INFO[p.t].d); } else { setSelected(null); setMoves([]); }
+      };
+
+      const handleUndo = () => { if(history.length>0){const l=history.pop();setBoard(l.board);setTurn(l.turn);setCastling(l.castling);setEpSquare(l.epSquare);setTacticStep(l.tacticStep||0);setHistory([...history]);setLastMove(null);setHintMove(null);setGameOver(false);setMsg('已悔棋。');} };
+
+      if(viewState === 'rules') return <ChessRules onBack={()=>setViewState('menu')} />;
+      if(viewState === 'menu') return <GameMenu title="西洋棋" emoji="♟️" colorClass="text-blue-900" borderClass="border-blue-500" bgClass="bg-blue-600 hover:bg-blue-700" tutorials={CHESS_TUTORIALS} tactics={CHESS_TACTICS} onStart={startGame} onRules={()=>setViewState('rules')} />;
+
+      return (
+        <div className="flex flex-col items-center w-full h-full p-2 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-2xl flex justify-between items-center bg-white p-3 rounded-xl shadow-sm mb-2 border-l-8 border-blue-700">
+            <h1 className="text-lg sm:text-xl font-bold text-blue-900 truncate">{config.mode==='ai'?'電腦對戰':(config.mode==='pvp'?'雙人對弈':(config.mode==='tactic'?'戰術演練':'基礎教學'))}</h1>
+            <div className="flex gap-2 shrink-0"><button onClick={()=>startGame(config)} className="px-3 py-1.5 bg-gray-200 hover:bg-gray-300 rounded font-bold text-xs sm:text-sm">重來</button><button onClick={()=>setViewState('menu')} className="px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded font-bold text-xs sm:text-sm">返回</button></div>
+          </div>
+          <ControlPanel onUndo={handleUndo} onHint={()=>{if(config.mode==='tactic' && tacticStep < CHESS_TACTICS[config.levelIndex].seq?.length) return; const m=calculateChessAIMove(board,{depth:2,noise:0,beam:5,bonus:true},castling,epSquare,turn);if(m)setHintMove(m);}} toggleFlip={()=>setIsFlipped(!isFlipped)} isFlipped={isFlipped} toggleThreat={()=>setShowThreat(!showThreat)} showThreat={showThreat} canUndo={history.length>0 && !(config.aiConfig && turn===1)} />
+          <div className="bg-yellow-50 p-3 rounded-xl shadow-sm mb-3 w-full max-w-2xl text-center text-sm sm:text-lg text-yellow-900 font-bold border border-yellow-200 truncate">{msg}</div>
+          
+          <div className="relative border-[6px] sm:border-8 border-gray-800 shadow-xl rounded-sm">
+            <div className="grid grid-rows-8 w-[320px] h-[320px] sm:w-[480px] sm:h-[480px] board-transition" style={{transform: isFlipped ? 'rotate(180deg)' : 'none'}}>
+              {board.map((row, r) => (
+                <div key={r} className="grid grid-cols-8 h-full">
+                  {row.map((piece, c) => {
+                    const isLight = (r+c)%2===0; const isVal = moves.some(m=>m.r===r && m.c===c); const isSel = selected && selected.r===r && selected.c===c;
+                    const isLast = lastMove && ((lastMove.fR===r && lastMove.fC===c) || (lastMove.tR===r && lastMove.tC===c));
+                    const isHint = hintMove && ((hintMove.fromR===r && hintMove.fromC===c) || (hintMove.toR===r && hintMove.toC===c));
+                    return (
+                      <div key={c} onClick={()=>clickSquare(r,c)} className={`relative flex justify-center items-center cursor-pointer select-none text-4xl sm:text-5xl ${isLight ? 'bg-[#eeeed2]' : 'bg-[#769656]'} ${isSel ? 'ring-inset ring-4 ring-yellow-400' : ''} ${isLast?'bg-yellow-300/50 mix-blend-multiply':''} ${isHint?'ring-inset ring-4 ring-amber-500 bg-amber-300/40':''} ${threatMap.has(`${r},${c}`)?'bg-red-500/40 mix-blend-multiply':''}`}>
+                        {isVal && <div className={`absolute w-3 h-3 sm:w-5 sm:h-5 rounded-full ${board[r][c] ? 'border-4 border-black/30 w-full h-full rounded-none' : 'bg-black/30'}`}></div>}
+                        {piece && <span className={`piece-transition ${piece.o===0 ? 'text-white drop-shadow-[0_2px_1px_rgba(0,0,0,0.8)]' : 'text-black drop-shadow-[0_1px_1px_rgba(255,255,255,0.8)]'}`} style={{transform: isFlipped ? 'rotate(180deg)' : 'none'}}>{CHESS_INFO[piece.t].sym[piece.o]}</span>}
+                      </div>
+                    )
+                  })}
+                </div>
+              ))}
+            </div>
+            {isAIThinking && <div className="absolute inset-0 bg-transparent cursor-wait z-50"></div>}
+            {promoModal && (
+              <div className="absolute inset-0 bg-black/70 flex items-center justify-center z-50 rounded-sm" style={{transform: isFlipped ? 'rotate(180deg)' : 'none'}}>
+                <div className="bg-white p-3 sm:p-4 rounded-lg flex gap-2 sm:gap-4 shadow-2xl">
+                  {['Q','R','B','N'].map(t=>(<button key={t} onClick={()=>{applyMoveState(promoModal, t); setPromoModal(null);}} className="text-4xl sm:text-5xl p-2 hover:bg-gray-200 rounded transition">{CHESS_INFO[t].sym[turn]}</button>))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    };
+
+    // ==========================================
+    // 將棋 (Shogi) 模組
+    // ==========================================
+    const SHOGI_PIECES = { K: {name:'王',p:'王',c:false, d:'每次向周圍走一格。'}, R: {name:'飛',p:'龍',c:true, d:'沿直線走任意格。升變後增加斜向一格。'}, B: {name:'角',p:'馬',c:true, d:'沿斜線走任意格。升變後增加直線一格。'}, G: {name:'金',p:'金',c:false, d:'可向前方、斜前、左右及正後方走一格。'}, S: {name:'銀',p:'全',c:true, d:'可向正前及斜向四方走一格。'}, N: {name:'桂',p:'圭',c:true, d:'唯一能越過棋子的單位！跳到前方第二格的兩側。'}, L: {name:'香',p:'杏',c:true, d:'只能向正前方直走，不能後退。'}, P: {name:'步',p:'と',c:true, d:'只能向正前方走一格。'} };
+    const SHOGI_INIT = [ [{t:'L',o:1},{t:'N',o:1},{t:'S',o:1},{t:'G',o:1},{t:'K',o:1},{t:'G',o:1},{t:'S',o:1},{t:'N',o:1},{t:'L',o:1}], [null,{t:'R',o:1},null,null,null,null,null,{t:'B',o:1},null], Array(9).fill({t:'P',o:1}), Array(9).fill(null), Array(9).fill(null), Array(9).fill(null), Array(9).fill({t:'P',o:0}), [null,{t:'B',o:0},null,null,null,null,null,{t:'R',o:0},null], [{t:'L',o:0},{t:'N',o:0},{t:'S',o:0},{t:'G',o:0},{t:'K',o:0},{t:'G',o:0},{t:'S',o:0},{t:'N',o:0},{t:'L',o:0}] ];
+    
+    const getShogiMoves = (b, row, col) => { const p=b[row][col]; if(!p) return []; const dir=p.o===0?-1:1; const moves=[]; const add=(r,c)=>{if(r<0||r>8||c<0||c>8)return false;const t=b[r][c];if(!t){moves.push({r,c});return true;}if(t.o!==p.o)moves.push({r,c,cap:t});return false;}; const sld=(drs,dcs)=>{for(let i=0;i<drs.length;i++){let r=row+drs[i],c=col+dcs[i];while(add(r,c)){r+=drs[i];c+=dcs[i];}}}; let mt=p.t; if(p.promoted&&!['K','G'].includes(mt)) mt=['R','B'].includes(mt)?mt+'+':'G'; switch(mt){ case'P':add(row+dir,col);break; case'L':sld([dir],[0]);break; case'N':add(row+dir*2,col-1);add(row+dir*2,col+1);break; case'S':add(row+dir,col);add(row+dir,col-1);add(row+dir,col+1);add(row-dir,col-1);add(row-dir,col+1);break; case'G':add(row+dir,col-1);add(row+dir,col);add(row+dir,col+1);add(row,col-1);add(row,col+1);add(row-dir,col);break; case'K':[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]].forEach(([dr,dc])=>add(row+dr,col+dc));break; case'R':sld([-1,1,0,0],[0,0,-1,1]);break; case'B':sld([-1,-1,1,1],[-1,1,-1,1]);break; case'R+':sld([-1,1,0,0],[0,0,-1,1]);add(row-1,col-1);add(row-1,col+1);add(row+1,col-1);add(row+1,col+1);break; case'B+':sld([-1,-1,1,1],[-1,1,-1,1]);add(row-1,col);add(row+1,col);add(row,col-1);add(row,col+1);break; } return moves; };
+    const getShogiDrops = (b, pt, o) => { const moves=[]; for(let r=0;r<9;r++) for(let c=0;c<9;c++) { if(!b[r][c]) { let v=true; if(pt==='P') { for(let i=0;i<9;i++) if(b[i][c]?.t==='P'&&!b[i][c].promoted&&b[i][c].o===o) {v=false;break;} if((o===0&&r===0)||(o===1&&r===8)) v=false; } if(pt==='L'&&((o===0&&r===0)||(o===1&&r===8))) v=false; if(pt==='N'&&((o===0&&r<=1)||(o===1&&r>=7))) v=false; if(v) moves.push({r,c}); } } return moves; };
+    const inSZone = (r, o) => (o===0 && r<=2) || (o===1 && r>=6); const isSMand = (pt, r, o) => { if(['P','L'].includes(pt)) return (o===0&&r===0)||(o===1&&r===8); if(pt==='N') return (o===0&&r<=1)||(o===1&&r>=7); return false; };
+    
+    const genAllShogiMoves = (b, h, o) => { const moves=[]; for(let r=0;r<9;r++) for(let c=0;c<9;c++) if(b[r][c]?.o===o) { getShogiMoves(b, r, c).forEach(m => { const cp = SHOGI_PIECES[b[r][c].t].c && !b[r][c].promoted && (inSZone(m.r, o) || inSZone(r, o)); moves.push({ type:'move', fR:r, fC:c, tR:m.r, tC:m.c, promo:cp||isSMand(b[r][c].t, m.r, o), cap:m.cap, o }); }); } for(let pt in h[o]) if(h[o][pt]>0) getShogiDrops(b, pt, o).forEach(d => { moves.push({ type:'drop', pt, tR:d.r, tC:d.c, o }); }); return moves; };
+    const applySMoveV = (b, h, m) => { const nb=b.map(r=>[...r]); const nh={0:{...h[0]},1:{...h[1]}}; if(m.type==='drop') { nb[m.tR][m.tC] = {t:m.pt, o:m.o, promoted:false}; nh[m.o][m.pt]--; } else { const p=nb[m.fR][m.fC]; nb[m.fR][m.fC]=null; if(m.cap) nh[m.o][m.cap.t]=(nh[m.o][m.cap.t]||0)+1; nb[m.tR][m.tC] = {...p, promoted:m.promo?true:p.promoted}; } return {nb, nh}; };
+    const evalShogi = (b, h, bonus) => { let s=0; const V={K:100000,R:1000,B:800,G:600,S:500,N:400,L:300,P:100}, PV={'R+':1300,'B+':1100,'S+':600,'N+':600,'L+':600,'P+':600}; for(let r=0;r<9;r++) for(let c=0;c<9;c++) if(b[r][c]) { let v = b[r][c].promoted ? (PV[b[r][c].t+'+']||600) : V[b[r][c].t]; if(bonus && b[r][c].t!=='K') { v += (b[r][c].o===0?8-r:r)*5; if(c>=3&&c<=5) v+=10; } s += b[r][c].o===0 ? v : -v; } for(let p in h[0]) s += (V[p]+10)*h[0][p]; for(let p in h[1]) s -= (V[p]+10)*h[1][p]; return s; };
+    
+    // 【修復】接受 aiTurn 參數，確保 AI 提示時計算正確視角的最佳步
+    const calcShogiAI = (board, hand, config, aiTurn = 1) => {
+      const { depth, noise, beam, bonus } = config;
+      const search = (b, h, d, a, bt, isM) => {
+        if(d===0) return evalShogi(b, h, bonus) + (Math.random()-0.5)*noise; let moves = genAllShogiMoves(b, h, isM?0:1); if(moves.length===0) return isM?-999999:999999;
+        if(d>1) moves = moves.map(m => { const {nb, nh} = applySMoveV(b, h, m); return {m, s:evalShogi(nb, nh, bonus)}; }).sort((x,y) => isM ? y.s-x.s : x.s-y.s).slice(0, beam).map(o=>o.m);
+        if(isM) { let mx=-Infinity; for(let m of moves) { const {nb, nh} = applySMoveV(b, h, m); mx=Math.max(mx, search(nb, nh, d-1, a, bt, false)); a=Math.max(a, mx); if(bt<=a) break; } return mx; } 
+        else { let mn=Infinity; for(let m of moves) { const {nb, nh} = applySMoveV(b, h, m); mn=Math.min(mn, search(nb, nh, d-1, a, bt, true)); bt=Math.min(bt, mn); if(bt<=a) break; } return mn; }
+      };
+      
+      let best=[], targetScore = aiTurn === 0 ? -Infinity : Infinity; 
+      let moves=genAllShogiMoves(board, hand, aiTurn); if(moves.length===0) return null;
+      for(let m of moves) { 
+        const {nb, nh} = applySMoveV(board, hand, m); 
+        let ev = depth>1 ? search(nb, nh, depth-1, -Infinity, Infinity, aiTurn===1) : (evalShogi(nb, nh, bonus) + (Math.random()-0.5)*noise); 
+        if(aiTurn === 0) { if(ev > targetScore) { targetScore = ev; best = [m]; } else if(ev === targetScore) best.push(m); }
+        else { if(ev < targetScore) { targetScore = ev; best = [m]; } else if(ev === targetScore) best.push(m); }
+      }
+      return best[Math.floor(Math.random()*best.length)];
+    };
+
+    const S_TUT = [ { title: "第一課：基本移動", board: () => { const b=Array(9).fill(null).map(()=>Array(9).fill(null)); b[6][4]={t:'P',o:0}; return b; } }, { title: "第二課：吃子", board: () => { const b=Array(9).fill(null).map(()=>Array(9).fill(null)); b[5][4]={t:'P',o:0}; b[4][4]={t:'P',o:1}; return b; } }, { title: "第三課：升變", board: () => { const b=Array(9).fill(null).map(()=>Array(9).fill(null)); b[3][4]={t:'R',o:0}; return b; } } ];
+    const S_TAC = [
+      { title: "戰術一：兩取り (分叉)", board: () => { const b=Array(9).fill(null).map(()=>Array(9).fill(null)); b[1][2]={t:'R',o:1}; b[1][6]={t:'B',o:1}; b[0][4]={t:'K',o:1}; b[8][4]={t:'K',o:0}; b[6][4]={t:'P',o:0}; return b; }, hand: {0:{'N':1},1:{}}, aiLevel: 3, seq: [{o:0, type:'drop', pt:'N', tR:3, tC:4, p:"💡 請將持駒『桂馬』打入到可以同時攻擊飛車與角行的位置！(第3行4列)", s:"完美分叉！對方只能保住其中一顆。"}] },
+      { title: "戰術二：田樂刺 (串燒)", board: () => { const b=Array(9).fill(null).map(()=>Array(9).fill(null)); b[1][4]={t:'G',o:1}; b[0][4]={t:'K',o:1}; b[8][4]={t:'K',o:0}; b[6][0]={t:'S',o:0}; return b; }, hand: {0:{'L':1},1:{}}, aiLevel: 4, seq: [{o:0, type:'drop', pt:'L', tR:4, tC:4, p:"💡 在敵方國王與金將的直線上打入『香車』！", s:"串燒成功！敵將一逃，金將必亡。"}] },
+      { title: "戰術三：十字飛車", board: () => { const b=Array(9).fill(null).map(()=>Array(9).fill(null)); b[2][2]={t:'S',o:1}; b[4][6]={t:'N',o:1}; b[0][4]={t:'K',o:1}; b[8][4]={t:'K',o:0}; return b; }, hand: {0:{'R':1},1:{}}, aiLevel: 4, seq: [{o:0, type:'drop', pt:'R', tR:4, tC:2, p:"💡 將『飛車』打入到能同時攻擊銀將(2,2)與桂馬(4,6)的交叉點！", s:"漂亮的十字攻擊！"}] },
+      { title: "戰術四：敲擊步", board: () => { const b=Array(9).fill(null).map(()=>Array(9).fill(null)); b[0][4]={t:'K',o:1}; b[1][4]={t:'G',o:1}; return b; }, hand: {0:{'P':1},1:{}}, aiLevel: 4, seq: [{o:0, type:'drop', pt:'P', tR:2, tC:4, p:"💡 請在敵方金將的正前方打入『步兵』！", s:"金將被迫改變陣型，請贏下殘局！"}] },
+      { title: "戰術五：頭金將死", board: () => { const b=Array(9).fill(null).map(()=>Array(9).fill(null)); b[0][4]={t:'K',o:1}; b[2][4]={t:'P',o:0}; return b; }, hand: {0:{'G':1},1:{}}, aiLevel: 3, seq: [{o:0, type:'drop', pt:'G', tR:1, tC:4, p:"💡 在己方步兵的保護下，於敵將正前方打入『金將』！", s:"頭金絕殺！"}] }
+    ];
+
+    const ShogiRules = ({onBack}) => (
+      <div className="w-full h-full overflow-y-auto p-4 pb-12">
+        <div className="max-w-4xl mx-auto">
+          <div className="flex justify-between items-center mb-6 bg-white p-4 rounded-xl shadow-md border-l-8 border-amber-700">
+            <h1 className="text-xl md:text-2xl font-bold text-amber-900 flex items-center gap-2"><span className="text-2xl">📖</span> 將棋規則圖鑑</h1><button onClick={onBack} className="px-4 py-2 bg-amber-700 hover:bg-amber-800 text-white rounded font-bold shadow">返回</button>
+          </div>
+          <div className="bg-white p-6 rounded-xl shadow-lg border-t-4 border-yellow-500 mb-6">
+            <h2 className="text-lg font-bold mb-3 text-yellow-800">📜 核心規則與三大禁手 (禁忌)</h2>
+            <ul className="list-disc pl-5 space-y-2 text-gray-700">
+              <li><strong>打入 (Drop)</strong>：將吃到的敵方棋子收為「持駒」。在自己的回合，可選擇不移動盤上的棋子，而是將一枚持駒放在盤上任意空位。</li>
+              <li><strong>升變 (Promotion)</strong>：棋盤距離自己最遠的三排區域稱為「敵陣」。當棋子進入、離開或在敵陣內移動時，可選擇翻面「升變」以獲得更強大的走法。</li>
+              <li><strong className="text-red-600">二步 (Nifu) 禁手</strong>：在同一直線上，絕對不能同時存在兩枚自己「未升變」的步兵。</li>
+              <li><strong className="text-red-600">無處可去禁手</strong>：不能將「步兵」、「香車」打入在棋盤最底線；也不能將「桂馬」打入在最後兩線（因為會變成無法移動的死棋）。若是盤上移動至此，則「強制升變」。</li>
+              <li><strong className="text-red-600">打步詰 (Uchifudzume) 禁手</strong>：禁止用「打入步兵」的方式直接將死對方。（但若是盤上的步兵往前走將死對方，則是合法的）。</li>
+            </ul>
+          </div>
+          <div className="bg-white p-6 rounded-xl shadow-lg border-t-4 border-amber-500">
+            <h2 className="text-lg font-bold mb-4 text-amber-800">♟️ 棋子詳細走法</h2>
+            <div className="grid md:grid-cols-2 gap-4">
+              {Object.keys(SHOGI_PIECES).map(k=>(
+                <div key={k} className="flex gap-4 p-4 bg-stone-50 border rounded-lg items-center shadow-sm">
+                  <div className="w-14 h-16 bg-[#e5b85c] text-gray-900 font-bold text-2xl flex items-center justify-center shrink-0 shadow-inner" style={{ clipPath: 'polygon(50% 0%, 100% 15%, 85% 100%, 15% 100%, 0% 15%)' }}><span className="-translate-y-[2px] block">{SHOGI_PIECES[k].name}</span></div>
+                  <div><h3 className="font-bold text-gray-800">{SHOGI_PIECES[k].name}</h3><p className="text-sm text-gray-600 mt-1">{SHOGI_PIECES[k].d}</p></div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+
+    const ShogiView = () => {
+      const [viewState, setViewState] = useState('menu'); const [config, setConfig] = useState(null);
+      const [board, setBoard] = useState([]); const [turn, setTurn] = useState(0); const [hand, setHand] = useState({0:{},1:{}});
+      const [selected, setSelected] = useState(null); const [moves, setMoves] = useState([]);
+      const [msg, setMsg] = useState(''); const [gameOver, setGameOver] = useState(false); const [promoPrompt, setPromoPrompt] = useState(null);
+      const [isAIThinking, setIsAIThinking] = useState(false);
+      const [history, setHistory] = useState([]); const [lastMove, setLastMove] = useState(null);
+      const [isFlipped, setIsFlipped] = useState(false); const [showThreat, setShowThreat] = useState(false);
+      const [hintMove, setHintMove] = useState(null); const [threatMap, setThreatMap] = useState(new Set());
+      const [tacticStep, setTacticStep] = useState(0);
+
+      const startGame = (cfg) => {
+        let b, h={0:{},1:{}}; if(cfg.mode==='tutorial') b=S_TUT[cfg.levelIndex].board(); else if(cfg.mode==='tactic') { b=S_TAC[cfg.levelIndex].board(); h=S_TAC[cfg.levelIndex].hand; cfg.aiConfig = AI_LEVELS[S_TAC[cfg.levelIndex].aiLevel]; } else b=JSON.parse(JSON.stringify(SHOGI_INIT));
+        setBoard(b); setHand(h); setTurn(0); setSelected(null); setMoves([]); setHistory([]); setLastMove(null); setHintMove(null); setGameOver(false); setConfig(cfg); setViewState('play'); setTacticStep(0);
+        setMsg(cfg.mode==='tutorial'?S_TUT[cfg.levelIndex].desc : (cfg.mode==='tactic'?(S_TAC[cfg.levelIndex].seq?S_TAC[cfg.levelIndex].seq[0].p:'劇本開始') : '對局開始。'));
+      };
+
+      useEffect(() => { if(showThreat) { const tm = new Set(); genAllShogiMoves(board, hand, 1-turn).forEach(m=>tm.add(`${m.tR},${m.tC}`)); setThreatMap(tm); } else setThreatMap(new Set()); }, [board, hand, turn, showThreat]);
+
+      useEffect(() => {
+        let isCancelled = false;
+        if(viewState==='play' && turn===1 && !gameOver && !promoPrompt) {
+          if (config.mode === 'tactic' && S_TAC[config.levelIndex].seq && tacticStep < S_TAC[config.levelIndex].seq.length) {
+            const exp = S_TAC[config.levelIndex].seq[tacticStep];
+            if (exp.o === 1) {
+              setIsAIThinking(true);
+              setTimeout(() => {
+                if(isCancelled) return;
+                setHistory(prev=>[...prev, {board:JSON.parse(JSON.stringify(board)), hand:JSON.parse(JSON.stringify(hand)), turn, tacticStep}]);
+                const virtualM = exp.type==='drop' ? {type:'drop', piece:exp.pt, toR:exp.tR, toC:exp.tC, owner:1} : {type:'move', fromR:exp.fR, fromC:exp.fC, toR:exp.tR, toC:exp.tC, capture:exp.cap, promote:exp.promo};
+                const {nb, nh} = applySMoveV(board, hand, virtualM); setBoard(nb); setHand(nh);
+                setLastMove(exp.type==='drop' ? {tR:exp.tR, tC:exp.tC} : {fR:exp.fR, fC:exp.fC, tR:exp.tR, tC:exp.tC}); playAudio(exp.cap ? 'capture' : 'move');
+                const nextStep = tacticStep + 1; setTacticStep(nextStep); setTurn(0);
+                if (nextStep < S_TAC[config.levelIndex].seq.length) setMsg(exp.m + " " + S_TAC[config.levelIndex].seq[nextStep].p);
+                else setMsg(exp.m + " 戰術成功！自由對弈開始。");
+                setIsAIThinking(false); setHintMove(null);
+              }, 800);
+              return;
+            }
+          }
+
+          if (config.aiConfig) {
+            setIsAIThinking(true); setMsg('電腦思考中...');
+            setTimeout(()=>{
+              if(isCancelled) return;
+              const move = calcShogiAI(board, hand, config.aiConfig, 1);
+              if(move) {
+                setHistory(prev=>[...prev, {board:JSON.parse(JSON.stringify(board)), hand:JSON.parse(JSON.stringify(hand)), turn, tacticStep}]);
+                const {nb, nh} = applySMoveV(board, hand, move); setBoard(nb); setHand(nh); setTurn(0);
+                setLastMove(move.type==='drop' ? {tR:move.tR, tC:move.tC} : {fR:move.fR, fC:move.fC, tR:move.tR, tC:move.tC}); playAudio(move.cap ? 'capture' : 'move');
+                if(move.cap?.t==='K') { setGameOver(true); setMsg('電腦獲勝！'); } else setMsg('電腦已行動。');
+              } else { setGameOver(true); setMsg('電腦無步可走，您贏了！'); } setIsAIThinking(false); setHintMove(null);
+            }, 50);
+          }
+        }
+        return () => { isCancelled = true; setIsAIThinking(false); };
+      }, [turn, gameOver, promoPrompt, viewState, board, hand, config, tacticStep]);
+
+      const processMove = (fr, fc, tr, tc) => {
+        setHistory(prev=>[...prev, {board:JSON.parse(JSON.stringify(board)), hand:JSON.parse(JSON.stringify(hand)), turn, tacticStep}]);
+        const nb = board.map(row=>[...row]); const p = nb[fr][fc]; const tgt = nb[tr][tc];
+        if(tgt) { const nh={...hand}; nh[turn][tgt.t]=(nh[turn][tgt.t]||0)+1; setHand(nh); playAudio('capture'); } else playAudio('move');
+        if(tgt?.t==='K') { setGameOver(true); setMsg('您贏了！'); nb[tr][tc]=p; nb[fr][fc]=null; setBoard(nb); return; }
+        if(isSMand(p.t, tr, turn)) { p.promoted = true; finalizeMove(nb, p, fr, fc, tr, tc); }
+        else if(SHOGI_PIECES[p.t].c && !p.promoted && (inSZone(tr, turn) || inSZone(fr, turn))) setPromoPrompt({nb, p, fr, fc, tr, tc});
+        else finalizeMove(nb, p, fr, fc, tr, tc);
+      };
+      
+      const finalizeMove = (nb, p, fr, fc, tr, tc) => { 
+        nb[tr][tc]=p; nb[fr][fc]=null; setBoard(nb); setSelected(null); setMoves([]); setPromoPrompt(null); setLastMove({fR:fr, fC:fc, tR:tr, tC:tc}); 
+        if (config.mode === 'tactic' && S_TAC[config.levelIndex].seq && tacticStep < S_TAC[config.levelIndex].seq.length) {
+          const exp = S_TAC[config.levelIndex].seq[tacticStep]; const nextStep = tacticStep + 1; setTacticStep(nextStep);
+          if (nextStep < S_TAC[config.levelIndex].seq.length) { setTurn(1); setMsg(exp.s + " " + (S_TAC[config.levelIndex].seq[nextStep].o===0 ? S_TAC[config.levelIndex].seq[nextStep].p : '等待電腦回應...')); } 
+          else { setTurn(1); setMsg(exp.s + " 戰術演練成功！自由對弈開始。"); } return;
+        }
+        if(config.mode==='tutorial') { setTurn(0); setMsg('完成！'); } else { setTurn(1-turn); } 
+      };
+
+      const clickSquare = (r, c) => {
+        if(gameOver || isAIThinking || (config.aiConfig && turn===1) || promoPrompt) return;
+        const p = board[r][c]; setHintMove(null);
+        if(selected) { 
+          const m = moves.find(m=>m.r===r && m.c===c); 
+          if(m) { 
+            if (config.mode === 'tactic' && S_TAC[config.levelIndex].seq && tacticStep < S_TAC[config.levelIndex].seq.length) {
+              const exp = S_TAC[config.levelIndex].seq[tacticStep];
+              if (exp.o === 0) {
+                let isMatch = false;
+                if (exp.type === 'drop') isMatch = (selected.type==='hand' && selected.pt === exp.pt && r === exp.tR && c === exp.tC);
+                else isMatch = (selected.type==='board' && selected.r === exp.fR && selected.c === exp.fC && r === exp.tR && c === exp.tC);
+                if (!isMatch) { setMsg('❌ 走錯了！' + exp.p); setSelected(null); setMoves([]); return; }
+              }
+            }
+
+            if(selected.type==='hand') { 
+              setHistory(prev=>[...prev, {board:JSON.parse(JSON.stringify(board)), hand:JSON.parse(JSON.stringify(hand)), turn, tacticStep}]); 
+              const nb=board.map(row=>[...row]); nb[r][c]={t:selected.pt, o:turn, promoted:false}; const nh={...hand}; nh[turn][selected.pt]--; 
+              setBoard(nb); setHand(nh); setSelected(null); setMoves([]); setLastMove({tR:r, tC:c}); playAudio('move'); 
+              if (config.mode === 'tactic' && S_TAC[config.levelIndex].seq && tacticStep < S_TAC[config.levelIndex].seq.length) {
+                const exp = S_TAC[config.levelIndex].seq[tacticStep]; const nextStep = tacticStep + 1; setTacticStep(nextStep);
+                if (nextStep < S_TAC[config.levelIndex].seq.length) { setTurn(1); setMsg(exp.s + " " + (S_TAC[config.levelIndex].seq[nextStep].o===0 ? S_TAC[config.levelIndex].seq[nextStep].p : '等待電腦回應...')); } 
+                else { setTurn(1); setMsg(exp.s + " 戰術成功！自由對弈開始。"); } return;
+              }
+              setTurn(1-turn); 
+            } else processMove(selected.r, selected.c, r, c); 
+            return; 
+          } 
+        }
+        if(p && p.o===turn) { setSelected({type:'board', r, c}); setMoves(getShogiMoves(board, r, c)); if(config.mode!=='tactic') setMsg(SHOGI_PIECES[p.t].name + "：" + SHOGI_PIECES[p.t].d); } else { setSelected(null); setMoves([]); }
+      };
+
+      if(viewState === 'rules') return <ShogiRules onBack={()=>setViewState('menu')} />;
+      if(viewState === 'menu') return <GameMenu title="日本將棋" emoji="🪵" colorClass="text-amber-900" borderClass="border-amber-500" bgClass="bg-amber-600 hover:bg-amber-700" tutorials={S_TUT} tactics={S_TAC} onStart={startGame} onRules={()=>setViewState('rules')} />;
+
+      const HandView = ({ o }) => {
+        const h = hand[o]||{}; const keys = Object.keys(h).filter(k=>h[k]>0);
+        return (
+          <div className={`p-2 sm:p-3 rounded-lg border-2 w-full max-w-[min(100vw,500px)] flex flex-wrap gap-2 items-center ${turn===o?'border-amber-500 bg-amber-50':'border-gray-300 bg-white'}`} style={{transform: isFlipped&&o===1 ? 'rotate(180deg)' : 'none'}}>
+            <span className="font-bold text-gray-700 mr-2 text-sm sm:text-base">{o===0?'先手持駒':'後手持駒'}</span>
+            {keys.map(k=>( <div key={k} onClick={()=>{if(turn===o&&!isAIThinking){setSelected({type:'hand',pt:k,o});setMoves(getShogiDrops(board,k,o));if(config.mode!=='tactic')setMsg(SHOGI_PIECES[k].d);}}} className={`relative w-8 h-10 sm:w-10 sm:h-12 flex items-center justify-center font-bold text-sm sm:text-lg cursor-pointer bg-amber-100 border border-amber-900 ${selected?.type==='hand'&&selected.pt===k&&selected.o===o?'ring-2 ring-blue-500':''}`} style={{ clipPath: 'polygon(50% 0%, 100% 15%, 90% 100%, 10% 100%, 0% 15%)' }}>{SHOGI_PIECES[k].name}<span className="absolute -bottom-2 -right-2 bg-red-500 text-white text-[10px] sm:text-xs rounded-full w-4 h-4 sm:w-5 sm:h-5 flex items-center justify-center z-10">{h[k]}</span></div> ))}
+          </div>
+        )
+      };
+
+      return (
+        <div className="flex flex-col items-center w-full h-full p-2 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-2xl flex flex-col sm:flex-row gap-2 justify-between items-center bg-white p-3 rounded-xl shadow-sm mb-2 border-l-8 border-amber-700">
+            <h1 className="text-lg sm:text-xl font-bold text-amber-900 truncate">{config.mode==='ai'?'電腦對戰':(config.mode==='pvp'?'雙人對弈':(config.mode==='tactic'?'戰術演練':'基礎教學'))}</h1>
+            <div className="flex gap-2 shrink-0"><button onClick={()=>startGame(config)} className="px-3 py-1.5 bg-gray-200 hover:bg-gray-300 rounded font-bold text-xs sm:text-sm">重來</button><button onClick={()=>setViewState('menu')} className="px-3 py-1.5 bg-amber-700 hover:bg-amber-800 text-white rounded font-bold text-xs sm:text-sm">返回</button></div>
+          </div>
+          <ControlPanel onUndo={()=>{if(history.length>0){const l=history.pop();setBoard(l.board);setHand(l.hand);setTurn(l.turn);setTacticStep(l.tacticStep||0);setHistory([...history]);setLastMove(null);setHintMove(null);setGameOver(false);setMsg('已悔棋。');}}} onHint={()=>{if(config.mode==='tactic' && tacticStep < S_TAC[config.levelIndex].seq?.length) return; const m=calcShogiAI(board,hand,{depth:2,noise:0,beam:5,bonus:true},turn);if(m)setHintMove(m);}} toggleFlip={()=>setIsFlipped(!isFlipped)} isFlipped={isFlipped} toggleThreat={()=>setShowThreat(!showThreat)} showThreat={showThreat} canUndo={history.length>0 && !(config.aiConfig && turn===1)} />
+          <div className="bg-yellow-50 p-3 rounded-xl shadow-sm mb-3 w-full max-w-2xl text-center text-sm sm:text-lg text-yellow-900 font-bold border border-yellow-200 truncate">{msg}</div>
+          <div className="flex flex-col items-center gap-2">
+            {!isFlipped ? <HandView o={1}/> : <HandView o={0}/>}
+            <div className="relative bg-[#dcb35c] p-1 sm:p-4 rounded-xl shadow-xl border-4 border-amber-900">
+              <div className="grid grid-cols-9 gap-0 border-t border-l border-amber-900/50 board-transition" style={{transform: isFlipped ? 'rotate(180deg)' : 'none'}}>
+                {board.map((row, r) => row.map((piece, c) => {
+                  const isVal = moves.some(m=>m.r===r && m.c===c); const isSel = selected?.type==='board' && selected.r===r && selected.c===c;
+                  const isLast = lastMove && ((lastMove.fR===r && lastMove.fC===c) || (lastMove.tR===r && lastMove.tC===c));
+                  const isHint = hintMove && ((hintMove.type==='move' && (hintMove.fR===r && hintMove.fC===c || hintMove.tR===r && hintMove.tC===c)) || (hintMove.type==='drop' && hintMove.tR===r && hintMove.tC===c));
+                  return (
+                    <div key={`${r}-${c}`} onClick={()=>clickSquare(r, c)} className={`w-8 h-8 sm:w-10 sm:h-10 md:w-12 md:h-12 border-b border-r border-amber-900/50 flex justify-center items-center relative cursor-pointer hover:bg-black/5 ${isSel?'bg-yellow-300/60':''} ${isLast?'bg-yellow-200/50 mix-blend-multiply':''} ${isHint?'bg-amber-300/50 ring-2 ring-inset ring-amber-500':''} ${threatMap.has(`${r},${c}`)?'bg-red-500/40 mix-blend-multiply':''}`}>
+                      {isVal && !piece && <div className="absolute w-2 h-2 sm:w-3 sm:h-3 bg-blue-600 rounded-full opacity-60"></div>}
+                      {piece && <div className={`piece-transition w-[85%] h-[90%] flex items-center justify-center font-bold text-base sm:text-xl md:text-2xl select-none text-gray-900 ${piece.promoted?'text-red-600 font-extrabold':''}`} style={{ clipPath: 'polygon(50% 0%, 100% 15%, 85% 100%, 15% 100%, 0% 15%)', backgroundImage: 'linear-gradient(to bottom, #fce6b3, #e5b85c)', boxShadow: 'inset 0 0 2px rgba(0,0,0,0.5)', transform: isFlipped ? (piece.o===1?'none':'rotate(180deg)') : (piece.o===1?'rotate(180deg)':'none') }}><span className="transform -translate-y-[2px] block">{piece.promoted ? SHOGI_PIECES[piece.t].p : SHOGI_PIECES[piece.t].name}</span></div>}
+                    </div>
+                  );
+                }))}
+              </div>
+              {isAIThinking && <div className="absolute inset-0 bg-transparent cursor-wait z-50"></div>}
+              {promoPrompt && <div className="absolute inset-0 bg-black/60 flex items-center justify-center z-50 rounded-lg" style={{transform: isFlipped ? 'rotate(180deg)' : 'none'}}><div className="bg-white p-4 rounded shadow-xl text-center"><p className="mb-4 font-bold text-lg">是否升變？</p><div className="flex gap-2"><button onClick={()=>{promoPrompt.p.promoted=true; finalizeMove(promoPrompt.nb, promoPrompt.p, promoPrompt.fr, promoPrompt.fc, promoPrompt.tr, promoPrompt.tc);}} className="px-4 py-2 bg-red-600 text-white rounded font-bold">升變</button><button onClick={()=>finalizeMove(promoPrompt.nb, promoPrompt.p, promoPrompt.fr, promoPrompt.fc, promoPrompt.tr, promoPrompt.tc)} className="px-4 py-2 bg-gray-400 text-white rounded font-bold">不變</button></div></div></div>}
+            </div>
+            {!isFlipped ? <HandView o={0}/> : <HandView o={1}/>}
+          </div>
+        </div>
+      );
+    };
+
+    // ==========================================
+    // 進入點與導覽框架
+    // ==========================================
+    const HomeView = ({setMainView}) => (
+      <div className="flex flex-col items-center justify-center h-full text-center p-6 sm:p-8">
+        <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-gray-800 mb-6 drop-shadow-sm mt-8 sm:mt-0">綜合棋類教學平台</h1>
+        <p className="text-base sm:text-lg md:text-xl text-gray-600 mb-10 max-w-2xl leading-relaxed px-4">內建十段 AI 引擎、提示系統、戰術演練與圖文規則。請從下方挑選棋類進入沙盒。</p>
+        <div className="flex gap-4 sm:gap-6 flex-wrap justify-center">
+          <button onClick={()=>setMainView('xiangqi')} className="group flex flex-col items-center p-4 sm:p-6 bg-red-50 border border-red-200 rounded-2xl hover:shadow-lg transition-all w-32 sm:w-40">
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-red-600 text-white flex items-center justify-center text-xl sm:text-2xl font-bold mb-3 shadow-md group-hover:scale-110 transition-transform">帥</div>
+            <span className="font-bold text-red-900 text-sm sm:text-base">中國象棋</span>
+          </button>
+          <button onClick={()=>setMainView('chess')} className="group flex flex-col items-center p-4 sm:p-6 bg-blue-50 border border-blue-200 rounded-2xl hover:shadow-lg transition-all w-32 sm:w-40">
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-sm bg-gray-800 text-white flex items-center justify-center text-3xl sm:text-4xl font-bold mb-3 shadow-md group-hover:scale-110 transition-transform">♘</div>
+            <span className="font-bold text-blue-900 text-sm sm:text-base">西洋棋</span>
+          </button>
+          <button onClick={()=>setMainView('shogi')} className="group flex flex-col items-center p-4 sm:p-6 bg-amber-50 border border-amber-200 rounded-2xl hover:shadow-lg transition-all w-32 sm:w-40">
+            <div className="w-14 h-14 sm:w-16 sm:h-16 bg-[#e5b85c] text-gray-900 flex items-center justify-center text-2xl sm:text-3xl font-bold mb-3 shadow-md group-hover:scale-110 transition-transform" style={{ clipPath: 'polygon(50% 0%, 100% 15%, 85% 100%, 15% 100%, 0% 15%)' }}>王</div>
+            <span className="font-bold text-amber-900 text-sm sm:text-base">日本將棋</span>
+          </button>
+        </div>
+      </div>
+    );
+
+    const App = () => {
+      const [mainView, setMainView] = useState('home');
+      const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+      const handleNav = (view) => { setMainView(view); setIsSidebarOpen(false); };
+
+      return (
+        <div className="flex h-screen bg-stone-100 overflow-hidden relative">
+          {/* Mobile Sidebar Overlay */}
+          {isSidebarOpen && <div className="fixed inset-0 bg-black/60 z-30 md:hidden transition-opacity" onClick={() => setIsSidebarOpen(false)}></div>}
+          
+          {/* Sidebar */}
+          <div className={`fixed inset-y-0 left-0 w-64 bg-slate-800 text-white flex flex-col shadow-2xl z-40 transform transition-transform duration-300 ease-in-out md:relative md:translate-x-0 ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+            <div className="p-4 bg-slate-900 text-center font-black text-xl tracking-wider text-amber-400 border-b border-slate-700 flex justify-between items-center">
+              <span>BOARD GAMES</span><button className="md:hidden text-gray-400 p-2" onClick={() => setIsSidebarOpen(false)}>✕</button>
+            </div>
+            <div className="flex-1 overflow-y-auto py-2">
+              <button onClick={()=>handleNav('home')} className={`w-full text-left px-6 py-4 font-bold hover:bg-slate-700 border-l-4 ${mainView==='home'?'border-amber-400 bg-slate-700':'border-transparent'}`}>🏠 平台首頁</button>
+              <button onClick={()=>handleNav('xiangqi')} className={`w-full text-left px-6 py-4 font-bold hover:bg-slate-700 border-l-4 ${mainView==='xiangqi'?'border-red-500 bg-slate-700':'border-transparent'}`}>🔴 中國象棋</button>
+              <button onClick={()=>handleNav('chess')} className={`w-full text-left px-6 py-4 font-bold hover:bg-slate-700 border-l-4 ${mainView==='chess'?'border-blue-500 bg-slate-700':'border-transparent'}`}>♟️ 西洋棋</button>
+              <button onClick={()=>handleNav('shogi')} className={`w-full text-left px-6 py-4 font-bold hover:bg-slate-700 border-l-4 ${mainView==='shogi'?'border-amber-500 bg-slate-700':'border-transparent'}`}>🪵 日本將棋</button>
+            </div>
+            <div className="p-4 text-xs text-slate-500 text-center border-t border-slate-700">大師教學版 v6.0</div>
+          </div>
+          
+          {/* Main Content */}
+          <div className="flex-1 flex flex-col bg-stone-50 relative overflow-hidden w-full">
+            {/* Mobile Header */}
+            <div className="md:hidden bg-slate-800 text-white p-3 flex items-center shadow-md z-20 shrink-0 w-full">
+              <button onClick={() => setIsSidebarOpen(true)} className="mr-3 p-2 rounded hover:bg-slate-700"><svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16"></path></svg></button>
+              <span className="font-bold text-lg text-amber-400 tracking-wider">BOARD GAMES</span>
+            </div>
+            {/* View Port */}
+            <div className="flex-1 relative overflow-hidden flex items-start justify-center w-full">
+              {mainView === 'home' && <HomeView setMainView={handleNav} />}
+              {mainView === 'xiangqi' && <XiangqiView />}
+              {mainView === 'chess' && <ChessView />}
+              {mainView === 'shogi' && <ShogiView />}
+            </div>
+          </div>
+        </div>
+      );
+    };
+
+    const root = ReactDOM.createRoot(document.getElementById('root')); root.render(<App />);
   </script>
 </body>
 </html>
